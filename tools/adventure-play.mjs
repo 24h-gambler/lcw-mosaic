@@ -16,6 +16,7 @@ import { copyFileSync, existsSync } from 'node:fs';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const LIVE = process.env.ADV_LIVE_SECRET
   ? {
@@ -35,7 +36,7 @@ const base = process.argv[2] ?? 'http://127.0.0.1:8994/adventure/';
 const out = process.argv[3] ?? 'shots/adventure';
 const only = process.argv[4] ?? null;
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 // Voice only (ADV_VOICE_DIR): Chrome's fake microphone plays <dir>/turn.wav, a synthetic sentence made per turn
 // (tools/say-wav.ps1, Windows speech), and every answer goes through the real recorder and /v1/converse/stt. One
 // silent turn first shows the say-again note. ADV_JOIN_CODE: a class code typed into the code box when the page has no

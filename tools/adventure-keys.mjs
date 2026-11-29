@@ -18,6 +18,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createAutoplay, zSignature } from './adventure-autoplay.mjs';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8994/adventure/';
 const out = process.argv[3] ?? 'shots/adventure-keys';
@@ -28,7 +29,7 @@ const VIEWPORTS = [
 ].filter((v) => !want.length || want.includes(v.name));
 
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const KEY = { z: 'z', x: 'x', up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight' };
 const MAX_ACTIONS = 8000;
 const MAX_MS = 25 * 60 * 1000;

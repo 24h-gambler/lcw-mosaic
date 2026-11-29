@@ -24,9 +24,10 @@
 // Headless only, audio muted.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const [base, out, view = 'pc', devFile] = process.argv.slice(2);
 if (!base || !out || !['pc', 'touch'].includes(view)) {
   console.error('usage: node tools/real-play.mjs <base> <outDir> <pc|touch> [dev.json]');

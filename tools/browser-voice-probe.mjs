@@ -11,6 +11,7 @@ import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:5199/world/voice-probe.html';
 const out = process.argv[3] ?? 'browser-voice.json';
@@ -18,7 +19,7 @@ const tiers = (process.argv[4] ?? 'wasm,webgpu').split(',');
 const speakers = process.env.PROBE_SPEAKERS ?? 'af_heart';
 const wavDir = process.env.PROBE_WAV ?? '';
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 
 async function visit(userDir, tier) {
   const ctx = await chromium.launchPersistentContext(userDir, {

@@ -9,8 +9,9 @@
 // ~1 s silence before and several seconds after (Chrome loops the file). Calls real Workers AI (a few neurons).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const [base, devFile, wav, out, view = 'desktop'] = process.argv.slice(2);
 const dev = JSON.parse(readFileSync(devFile, 'utf8'));
 const sizes = { desktop: [1280, 800], phone: [390, 844] };

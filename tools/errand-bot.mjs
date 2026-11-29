@@ -8,8 +8,9 @@
 // dev.json = {"device_token": "..."} for a child linked through the guardian flow (never commit it).
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const [base, devFile, out, view = 'desktop'] = process.argv.slice(2);
 const dev = JSON.parse(readFileSync(devFile, 'utf8'));
 const sizes = { desktop: [1280, 800], phone: [390, 844] };

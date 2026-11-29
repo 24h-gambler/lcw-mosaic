@@ -11,13 +11,14 @@
 // without it a 60 fps tier looks capped at 30, which is also how the governor's frame-cap path is checked.
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8910/game/';
 const out = process.argv[3] ?? 'perf.json';
 const gpu = process.argv[4] === 'gpu';
 const only = process.env.PROBE_ONLY ?? '';
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,

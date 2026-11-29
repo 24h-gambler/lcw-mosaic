@@ -24,6 +24,7 @@ import { bannedIn } from './forbidden-words.mjs';
 import { loadCoverage, runCheck } from './spec-coverage.mjs';
 import { spawn } from 'node:child_process';
 import { playLines, playNotRun, playRegressions } from './real-play-judge.mjs';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const VIEWPORTS = [
@@ -572,7 +573,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const out = path.resolve(arg('--out', path.join(ROOT, 'shots', 'nightly', kstDay())));
   try {
     const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-    const chromium = pw.chromium ?? pw.default.chromium;
+    const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
     const limitMin = Number(arg('--limit-min', String(AUDIT_LIMIT_MS / 60000)));
     const limitMs = (Number.isFinite(limitMin) && limitMin > 0 ? limitMin : AUDIT_LIMIT_MS / 60000) * 60000;
     fs.mkdirSync(out, { recursive: true });

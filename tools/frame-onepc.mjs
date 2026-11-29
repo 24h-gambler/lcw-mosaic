@@ -17,12 +17,13 @@ import { mkdirSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { layoutIssues } from './frame-layout.mjs';
 import { langInitScript, cacheWebFonts } from './frame-lang-expect.mjs';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8986/world/';
 const out = process.argv[3] ?? null;
 if (out) mkdirSync(out, { recursive: true });
 const pw = await import(process.env.PLAYWRIGHT_CORE ? pathToFileURL(process.env.PLAYWRIGHT_CORE).href : 'playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 
 const VIEWPORTS = [
   { name: 'p390-touch', width: 390, height: 844, touch: true },

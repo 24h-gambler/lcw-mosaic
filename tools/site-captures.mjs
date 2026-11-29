@@ -15,6 +15,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const base = (process.argv[2] ?? 'https://lcw.worldwidesomething.com').replace(/\/$/, '');
@@ -22,7 +23,7 @@ const raw = process.argv[3] ?? join(root, 'node_modules/.lcw-site-captures', Str
 const pub = join(root, 'apps/web/public');
 mkdirSync(raw, { recursive: true });
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 
 /** Browser recogniser stand-in: interim words one by one, then the final sentence (same events Chrome fires). */
 const DEMO_RECOGNISER = `(() => {

@@ -10,13 +10,14 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { COPY, COPY_KO, FRAME_LANG, KO_HELP, KO_HELP_SHOWN, cacheWebFonts, inScreenLang, langInitScript } from './frame-lang-expect.mjs';
 import { layoutIssues } from './frame-layout.mjs';
+import { quiet as quietChromium } from './quiet-browser.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8982/game/';
 const out = process.argv[3] ?? 'shots/frame-menu';
 const only = process.argv[4] ?? '';
 mkdirSync(out, { recursive: true });
 const pw = process.env.PLAYWRIGHT_CORE ? await import(pathToFileURL(process.env.PLAYWRIGHT_CORE).href) : await import('playwright-core');
-const chromium = pw.chromium ?? pw.default.chromium;
+const chromium = quietChromium(pw.chromium ?? pw.default.chromium);
 const browser = await chromium.launch({
   channel: 'chrome',
   headless: true,

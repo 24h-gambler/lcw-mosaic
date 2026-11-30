@@ -4139,14 +4139,17 @@
       },
       "tests": [
         "apps/web/src/__tests__/site.test.tsx::shows plans, refund and cancellation on one screen, plus the ten FAQ answers",
-        "apps/web/src/__tests__/site.test.tsx::site plan prices equal the server list prices, seat add-on included (docs/01 4, d_49eb832fb69b)"
+        "apps/web/src/__tests__/site.test.tsx::site plan prices equal the server list prices, seat add-on included (docs/01 4, d_49eb832fb69b)",
+        "apps/edge/src/__tests__/billing-sources.test.ts::config shows the extra seat price, and an extra-seat order is the seat price × seats",
+        "apps/web/src/__tests__/r2886-order-src.test.tsx::the plans step shows the extra-seat tab and seat picker, and the total for the linked pick"
       ],
       "evidence": [
         "apps/web/src/site/copy.ts:343",
-        "packages/quota/src/duo.ts:19",
+        "packages/quota/src/duo.ts",
+        "apps/edge/src/billing.ts",
         "apps/edge/src/seats.ts:123"
       ],
-      "note": "정가는 SEAT_ADD_PRICES_KRW(월 7,900원·연 59,000원, Dan 11-24 B안)로 사이트와 같음. 서버 좌석 plan 에 extra 가 없어 3번째 좌석을 발급할 수 없음"
+      "note": "정가는 SEAT_ADD_PRICES_KRW(월 7,900원·연 59,000원, Dan 11-24 B안)로 사이트와 같음(R2886: 결제 단계에서 좌석 추가 1~6석을 주문·결제, 결제 뒤 좌석은 운영자 받은함에서 손으로 붙임 — 서버 좌석 plan 에 extra 자동 발급 없음)"
     },
     "C01.4.과외_패키지": {
       "kind": "promise",

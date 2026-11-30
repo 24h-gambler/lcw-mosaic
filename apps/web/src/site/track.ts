@@ -1,6 +1,7 @@
 /**
- * Cookie-free visit counters (docs/14 §11). Only the event name and the page path are sent; no identifiers,
- * no cookies, no third-party script. The edge keeps daily counts per (event, path).
+ * Cookie-free visit counters (docs/14 §11). Only the event name, the page path and — when the visit came from a
+ * campaign link — the campaign key are sent; no identifiers, no cookies, no third-party script. The edge keeps daily
+ * counts per (event, path) and per (event, campaign) (R2886: reel → visit → checkout start → paid, by real payment).
  */
 
 export const SITE_EVENTS = [
@@ -24,14 +25,46 @@ export type SiteEvent = (typeof SITE_EVENTS)[number];
 
 export const SITE_EVENT_ENDPOINT = '/v1/site/event';
 
-export function eventPayload(event: SiteEvent, path: string): string {
+const SRC_PART = /[^a-z0-9._-]+/g;
+const SRC_KEY = 'lcw.src';
+/** Same shape as the edge's EVENT_SRC / ORDER_SRC. */
+export const SRC_RE = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
+
+/**
+ * The campaign key of a landing link: `utm_source[:utm_campaign]` (or `src=`), lower case, `._-` kept, 64 chars.
+ * `?utm_source=reel&utm_campaign=lcw-parent-price-1` → `reel:lcw-parent-price-1`. None → null.
+ */
+export function srcOf(search: string): string | null {
+  const q = new URLSearchParams(search);
+  const part = (v: string | null) => (v ?? '').toLowerCase().replace(SRC_PART, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+  const direct = part(q.get('src'));
+  const source = part(q.get('utm_source'));
+  const campaign = part(q.get('utm_campaign'));
+  const key = (direct || (source ? (campaign ? `${source}:${campaign}` : source) : '')).slice(0, 64);
+  return SRC_RE.test(key) ? key : null;
+}
+
+/** The campaign this tab arrived with: a link's utm wins and is kept for the rest of the visit (sessionStorage). */
+export function currentSrc(): string | null {
+  if (typeof window === 'undefined') return null;
+  const fromLink = srcOf(window.location.search);
+  try {
+    if (fromLink) window.sessionStorage.setItem(SRC_KEY, fromLink);
+    const kept = window.sessionStorage.getItem(SRC_KEY);
+    return kept && SRC_RE.test(kept) ? kept : null;
+  } catch {
+    return fromLink;
+  }
+}
+
+export function eventPayload(event: SiteEvent, path: string, src?: string | null): string {
   const cleanPath = (path.split(/[?#]/)[0] ?? '/').slice(0, 64);
-  return JSON.stringify({ event, path: cleanPath });
+  return JSON.stringify(src && SRC_RE.test(src) ? { event, path: cleanPath, src } : { event, path: cleanPath });
 }
 
 export function track(event: SiteEvent): void {
   if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
-  const body = eventPayload(event, window.location.pathname);
+  const body = eventPayload(event, window.location.pathname, currentSrc());
   try {
     if (typeof navigator.sendBeacon === 'function') {
       navigator.sendBeacon(SITE_EVENT_ENDPOINT, new Blob([body], { type: 'application/json' }));

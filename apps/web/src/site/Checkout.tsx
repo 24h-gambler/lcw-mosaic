@@ -5,17 +5,22 @@
  * - live mode: the Toss Payments card window (`js.tosspayments.com/v2/standard`, loaded only when the button is
  *   pressed) comes back to /pricing?pay=done&paymentKey&orderId&amount, and the server confirms it.
  * The device token of a child on this browser (lcw.deviceToken, set by /link) is sent so the order is that child's.
+ * R2886: `?plan=solo|duo|extra&term=month|year&seats=n` preselects (the company order page links here), and the campaign
+ * key of the landing link (track.ts currentSrc) goes with the order so payments are counted per campaign.
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { CHECKOUT as K } from './copy.js';
-import { track } from './track.js';
+import { currentSrc, track } from './track.js';
 
-export type Plan = 'solo' | 'duo';
+export type Plan = 'solo' | 'duo' | 'extra';
 export type Term = 'month' | 'year';
 export interface BillingConfig {
   mode: 'test' | 'live';
   client_key?: string;
-  plans: Record<Plan, Record<Term, number>>;
+  plans: Record<'solo' | 'duo', Record<Term, number>>;
+  /** One extra seat (third seat on); absent on an older edge → the extra tab is not shown. */
+  extra_seat?: Record<Term, number>;
+  extra_seats_max?: number;
 }
 type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -43,6 +48,26 @@ function deviceToken(): string | null {
 export function originOf(search: string): 'world' | 'try' | 'pricing' {
   const f = new URLSearchParams(search).get('from');
   return f === 'world' || f === 'try' ? f : 'pricing';
+}
+
+/** `?plan=&term=&seats=` from a link (the company order page): unknown values fall back to Solo · month · 1 seat. */
+export function pickOf(search: string): { plan: Plan; term: Term; seats: number } {
+  const q = new URLSearchParams(search);
+  const p = q.get('plan');
+  const t = q.get('term');
+  const n = Number(q.get('seats'));
+  return {
+    plan: p === 'duo' || p === 'extra' ? p : 'solo',
+    term: t === 'year' ? 'year' : 'month',
+    seats: Number.isInteger(n) && n >= 1 && n <= 6 ? n : 1
+  };
+}
+
+/** The server amount for the pick (config prices only — the request never carries a trusted amount). */
+export function amountOf(cfg: BillingConfig | null, plan: Plan, term: Term, seats: number): number | null {
+  if (!cfg) return null;
+  if (plan === 'extra') return cfg.extra_seat ? cfg.extra_seat[term] * seats : null;
+  return cfg.plans[plan][term];
 }
 
 /** Toss success return: `?pay=done&paymentKey=…&orderId=…&amount=…` (fail: `?pay=fail&code=…`). */
@@ -73,18 +98,36 @@ async function loadToss(): Promise<TossFactory> {
 
 export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fetch; config?: BillingConfig | null }): React.ReactElement {
   const f: Fetch = props.fetchImpl ?? ((i, x) => globalThis.fetch(i, x));
-  const search = props.initialSearch ?? (typeof location === 'undefined' ? '' : location.search);
+  // The page is pre-rendered without a query string (prerender-site.mjs), so the first render must not read
+  // location.search — the company order page links `?plan=&term=&seats=` and a render-time read would hydrate into a
+  // different tree (React #418/#423). Read it after hydration, then apply the pick as state.
+  const [search, setSearch] = useState(props.initialSearch ?? '');
   const from = originOf(search);
   const ret = useMemo(() => tossReturnOf(search), [search]);
   const [cfg, setCfg] = useState<BillingConfig | null>(props.config ?? null);
-  const [plan, setPlan] = useState<Plan>('solo');
-  const [term, setTerm] = useState<Term>('month');
+  const [plan, setPlan] = useState<Plan>(() => pickOf(props.initialSearch ?? '').plan);
+  const [term, setTerm] = useState<Term>(() => pickOf(props.initialSearch ?? '').term);
+  const [seats, setSeats] = useState<number>(() => pickOf(props.initialSearch ?? '').seats);
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [agree, setAgree] = useState(false);
   const [state, setState] = useState<{ k: 'idle' | 'sending' | 'invalid' | 'error' | 'too_many' | 'fail' } | { k: 'done_test'; no: string } | { k: 'done_live' | 'done_extended' | 'done_paid' }>(
-    ret?.kind === 'fail' ? { k: 'fail' } : { k: 'idle' }
+    { k: 'idle' }
   );
+
+  useEffect(() => {
+    if (props.initialSearch !== undefined) return;
+    setSearch(location.search);
+  }, [props.initialSearch]);
+  useEffect(() => {
+    const pick = pickOf(search);
+    setPlan(pick.plan);
+    setTerm(pick.term);
+    setSeats(pick.seats);
+  }, [search]);
+  useEffect(() => {
+    if (ret?.kind === 'fail') setState({ k: 'fail' });
+  }, [ret]);
 
   useEffect(() => {
     if (cfg) return;
@@ -119,7 +162,9 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
       .catch(() => setState({ k: 'fail' }));
   }, [ret]);
 
-  const amount = cfg?.plans[plan][term] ?? null;
+  const amount = amountOf(cfg, plan, term, seats);
+  const seatsMax = cfg?.extra_seats_max ?? 6;
+  const plans: Plan[] = cfg?.extra_seat ? ['solo', 'duo', 'extra'] : ['solo', 'duo'];
   const submit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     if (!name.trim() || name.trim().length > 40 || !validContact(contact) || !agree) {
@@ -128,6 +173,7 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
     }
     setState({ k: 'sending' });
     track('checkout_start');
+    const src = currentSrc();
     const tok = deviceToken();
     let r: Response;
     try {
@@ -135,7 +181,15 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
         method: 'POST',
         headers: { 'content-type': 'application/json', ...(tok ? { authorization: `Bearer ${tok}` } : {}) },
         credentials: 'omit',
-        body: JSON.stringify({ plan, term, payer_name: name.trim(), contact: contact.trim(), from })
+        body: JSON.stringify({
+          plan,
+          term,
+          ...(plan === 'extra' ? { seats } : {}),
+          payer_name: name.trim(),
+          contact: contact.trim(),
+          from,
+          ...(src ? { src } : {})
+        })
       });
     } catch {
       setState({ k: 'error' });
@@ -198,13 +252,26 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
             <fieldset className="s-field" style={{ border: 0, padding: 0, margin: 0 }}>
               <legend>{K.pick}</legend>
               <div className="s-tabs" role="radiogroup" aria-label={K.pick}>
-                {(['solo', 'duo'] as const).map((p) => (
+                {plans.map((p) => (
                   <button key={p} type="button" role="radio" className="s-tab" aria-checked={plan === p} aria-pressed={plan === p} onClick={() => setPlan(p)}>
-                    {p === 'solo' ? 'Solo · 1좌석' : 'Duo · 2좌석'}
+                    {p === 'solo' ? 'Solo · 1좌석' : p === 'duo' ? 'Duo · 2좌석' : K.extraTab}
                   </button>
                 ))}
               </div>
             </fieldset>
+            {plan === 'extra' ? (
+              <div className="s-field" data-testid="extra-seats">
+                <label htmlFor="b-seats">{K.extraSeats}</label>
+                <select id="b-seats" value={seats} onChange={(e) => setSeats(Number(e.target.value))}>
+                  {Array.from({ length: seatsMax }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n}석
+                    </option>
+                  ))}
+                </select>
+                <p className="s-small">{K.extraNote}</p>
+              </div>
+            ) : null}
             <fieldset className="s-field" style={{ border: 0, padding: 0, margin: 0 }}>
               <legend>{K.term}</legend>
               <div className="s-tabs" role="radiogroup" aria-label={K.term}>

@@ -12,11 +12,15 @@ export const PLAN_PRICES_KRW = {
 } as const;
 
 /**
- * Seat add-on (3rd seat on), docs/01 4. Not a checkout plan: the operator issues it by hand, and this is the amount
- * the issue form and the site show. Month 7,900 sits above the worst-case seat cost (~7,600 KRW/month, docs/23 4);
- * Dan chose option B on 2026-11-24 (decision d_49eb832fb69b).
+ * Seat add-on (3rd seat on), docs/01 4. One list price for both the operator's hand issue and the checkout (solo/duo
+ * orders with extra seats charge this price × seats, same term rule). Month 7,900 sits above the worst-case seat cost
+ * (~7,600 KRW/month, docs/23 4); Dan chose option B on 2026-11-24 (decision d_49eb832fb69b).
  */
 export const SEAT_ADD_PRICES_KRW = { month: 7_900, year: 59_000 } as const;
+/** The checkout's name for the same list price — one truth (invariant app-checkout-price-one-truth). */
+export const EXTRA_SEAT_PRICES_KRW = SEAT_ADD_PRICES_KRW;
+/** Extra seats one online order may buy (a family or a small group; a larger group is a consult). */
+export const EXTRA_SEATS_MAX_PER_ORDER = 6;
 
 export const REFUND_WINDOW_MS = 7 * DAY_MS;
 const KST_OFFSET_MS = 9 * 3_600_000;

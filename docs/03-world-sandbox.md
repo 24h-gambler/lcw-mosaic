@@ -140,6 +140,12 @@
 | 네더 크리스탈 | 220 | 레이저 | −150 이하 |
 | 블랙홀 파편 | 600 | 4티어 채굴기 | +600 이상 |
 
+- **월드에 놓인 광물(R2904①)**: 석탄·철·금·루비·다이아몬드는 땅속 블록(`coal_ore` 71 … `diamond_ore` 75)으로 위 표의 깊이(`TUNING.mining.ores`)에만 광맥으로 생깁니다(`packages/sim-core/src/natural.ts` `naturalOre`, 광맥 몫 `TUNING.mining.veinLot`). −12 ~ −150 사이에는 굴과 넓은 방이 이어진 동굴이 있고(`isCaveCell`, `TUNING.mining.caves`) 지표와 그 바로 밑은 막혀 있습니다. 광물은 표의 도구가 있어야 캡니다: 나무 곡괭이(`pickaxe`) 1 → 석탄·철, 철 곡괭이(`iron_pickaxe`) 2 → 금·루비, 드릴(`drill`) 3 → 다이아몬드. 화면은 손에 든 도구로, 서버(`/v1/plot/ops`)는 아이가 가진 도구로 같은 규칙(`plot.ts` `oreReason`)을 다시 봅니다. 캔 광물은 블록으로 손에 들어와 놓을 수 있고, 광물 도감에 '찾음'으로 남습니다. 사막·설원 지하 2배와 루비 세트 피스는 사막·설원 지형이 생길 때 같은 표에서 읽습니다(R2904).
+- **마을 밖 열린 땅의 생물군계(R2904①, 7바퀴)**: 마을(중심에서 체비쇼프 50 m) 밖은 같은 시드로 그려지는 땅입니다(`naturalColumn`·`naturalBiome`). 남쪽(z 큰 쪽)은 모래 사막(모래 → 사암, 선인장), 북쪽은 눈 땅(눈 겉흙, 호수 위 얼음), 그 사이는 풀밭입니다. 낮은 곳은 물 높이 `WATER_LEVEL` 3까지 호수가 차고 둘레는 모래 물가입니다(호수 바닥은 `NATURAL_MIN_SURFACE` −6 까지). HUD 장소 이름은 서 있는 칸에서 정합니다(`apps/client/src/world/explore-place.ts` `openPlaceAt`: 오두막·광산 → 호숫가 → 사막 → 눈 땅 → 열린 땅). 탐험 중에는 코인 팁이 화면을 가리지 않고 12초 뒤 스스로 접힙니다(`FrameLayer` `exploring`·`SHOP_TIP_MS`).
+- **구조물과 보물 상자**: 고정 구조물 둘 — 동쪽 낡은 오두막 `cabin-east`(상자 275,4,146: 나무 곡괭이 + 석탄 3·횃불 4·통나무 4)와 북쪽 낡은 광산 `mine-north`(갱도 끝 상자 188,−9,10: 철 4·석탄 6·금 1·횃불 6) — 과 128 m 칸마다 하나쯤 결정적으로 놓이는 오두막·광산(`structuresNear`, `lootChestAt`). 상자는 짧게 누르면 열립니다(`engine.ts` `tryLoot` → `POST /v1/world/loot`). 서버는 아이마다 한 번만 주고(`loot_opened` 표, 두 번째는 `repeated`), 블록은 짓기 재고(plot_inv)로, 도구는 0코인 소유로 들어갑니다. 상자 블록은 부서지지 않습니다(`buildCellRule` 'chest').
+- **작업대(만들기)**: 메뉴 → 만들기 탭의 작업대(`OpenLandPanels.tsx` `Workbench`)에서 재고 블록으로 만듭니다 — 판자·횃불·돌벽돌·유리·사암·등불·반 블록·색유리, 도구(곡괭이·도끼·삽·칼·철 곡괭이·드릴). 규칙은 `packages/sim-core/src/craft.ts` `CRAFT_RECIPES`·`craftCheck`·`applyCraft` 하나를 서버(`POST /v1/craft`, `apps/edge/src/explore.ts`)와 화면이 같이 씁니다. 도구는 한 번만, 재료가 모자라면 아무것도 움직이지 않습니다(409).
+- **광물 팔기(거래)**: 캔 광물은 상점 → 거래 탭에서 상점 주인에게 영어로 말해야 팔립니다("I want to sell my coal." — `sellOreLine`, `POST /v1/shop/sell-ore`). 값은 `TUNING.mining.ores[*].price`, 하루 상한 `COIN_RULES.oreSellDailyCap` 300코인, 같은 `request_id` 는 한 번만 셉니다. 상자·캐기·만들기·팔기는 모두 `PlotStore.exchange` 한 거래로 재고와 코인을 함께 바꿉니다(혼자 창은 `platform.ts` soloWrite).
+
 | 장비 | 정가 | 3성가 | 비고 |
 |---|---|---|---|
 | 철 곡괭이 | 300 | 150 | |

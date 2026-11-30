@@ -33,6 +33,10 @@ export interface WorldStats {
   chunksMeshed: number;
   chunksVisible: number;
   scene: SceneId;
+  /** R2904① where on the open land the child stands (explore-place.ts), null in town */
+  place?: string | null;
+  /** R2904① the last loot chest opened here (cell, blocks, tool) */
+  lastLoot?: { chest: string; blocks: Array<[number, number]>; item: string | null } | null;
   player: { x: number; y: number; z: number; yaw?: number };
   /**
    * R2861① (headless shake check): the camera's eye and gaze this frame, and how far (degrees) the drawn gaze was off
@@ -123,6 +127,8 @@ export interface WorldHandle {
    * sparkle). A thing in hand that left the bag leaves the hand too.
    */
   setBag?(keys: ReadonlyArray<string | null>): void;
+  /** R2904①: every thing the child owns (bag, hotbar, equipped, chest): the best pickaxe among them sets which ores break. */
+  setOwnedTools?(keys: ReadonlyArray<string>): void;
   /** The player's look (skin, hair, clothes) for the mirror screen (G04), which draws its own small copy. */
   getPlayerLook?(): NpcLook;
   /** The child picked a hotbar slot that holds a thing (key, 1~5, tap). Returns an unsubscribe. */
@@ -211,7 +217,7 @@ export interface WorldHandle {
    */
   getMap?(): WorldMapInfo;
   /** Headless screenshot tools only: stand at (x, z), look along yaw (first person pitch 0.3 = level), at an hour. */
-  debugPose?(p: { x: number; z: number; y?: number; yaw: number; pitch?: number; hour?: number }): void;
+  debugPose?(p: { x: number; z: number; y?: number; exact?: boolean; yaw: number; pitch?: number; hour?: number }): void;
   /**
    * Star chip from an outside count (a lesson's stars, server-summed): the chip shows this number and celebrate()
    * no longer adds to it, so a star is never counted twice. null hands the chip back to celebrate().

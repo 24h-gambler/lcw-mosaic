@@ -65,5 +65,21 @@ export const SHOP_STRINGS = {
   sayDone: b('Done', '다 했어요'),
   sayType: b('Type it in English', '영어로 써요'),
   sayAgain: b('Almost! Say it again:', '거의 다 됐어요! 다시 말해 봐요:'),
-  cancelStep: b('Back', '뒤로')
+  cancelStep: b('Back', '뒤로'),
+  oreTitle: b('Sell what you dug', '캔 광석 팔기'),
+  oreHint: b('Ore you dug in the open land sells here. Tell the shopkeeper in English.', '열린 땅에서 캔 광석을 여기서 팔아요. 가게 주인에게 영어로 말해요.'),
+  oreSell: b('Sell', '팔기'),
+  oreNone: b('Dig ore in the caves and mines past the town.', '마을 밖 동굴과 광산에서 광석을 캐요.'),
+  oreCap: b('Ore sold today', '오늘 판 광석'),
+  oreCapFull: b('The shop buys no more ore today.', '오늘은 광석을 더 사지 않아요.'),
+  oreHave: b('You have', '가진 것'),
+  oreCount: b('How many', '몇 개'),
+  workbench: b('Workbench', '작업대'),
+  workbenchHint: b('Turn what you gather — logs, stone, sand, ore — into blocks and tools.', '모은 것(통나무·돌·모래·광석)으로 블록과 도구를 만들어요.'),
+  craftMake: b('Make', '만들기'),
+  craftSay: b('Say it and make', '말하고 만들기'),
+  craftNeed: b('Need more', '더 필요해요'),
+  craftOwned: b('You have it', '이미 있어요'),
+  craftMade: b('Made!', '만들었어요!'),
+  craftGather: b('Gather logs, stone and sand past the town (and look in old chests).', '마을 밖에서 통나무·돌·모래를 모아요 (낡은 상자도 열어 봐요).')
 } as const;

@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { TRADE_COUNTER, TUNING, VoxelWorld, parseRef, toolBreakSeconds, type PlotOp } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, lootChestAt, mineTierOf, parseRef, pickTier, toolBreakSeconds, type PlotOp } from '@lcw/sim-core';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
 import { SCENE_IDS } from './api.js';
 import { atlasSteps, TILE_PX } from './atlas.js';
@@ -26,11 +26,12 @@ import { tileAverageColor } from './atlas.js';
 import { Sfx } from './sfx.js';
 import { onPageActivation } from '../audio/runtime.js';
 import { Sky } from './sky.js';
-import { NPC_GREETINGS_EN, SCENE_TITLES_KO, WORLD_STRINGS as W, npcName, welcomeBackEn, buildHelpDesktopFor, buildHelpGuestDesktopFor, buildHelpWorldDesktopFor, DEFAULT_KEY_HINTS, type KeyHintLabels, worldSay } from './strings.js';
+import { BLOCK_NAMES_KO, ITEM_NAMES_KO, NPC_GREETINGS_EN, PLACE_NAMES_KO, SCENE_TITLES_KO, WORLD_STRINGS as W, type OpenPlace, npcName, welcomeBackEn, buildHelpDesktopFor, buildHelpGuestDesktopFor, buildHelpWorldDesktopFor, DEFAULT_KEY_HINTS, type KeyHintLabels, worldSay } from './strings.js';
 import { PlotBuilder, type Aim, type BuildReason, type CellChange } from './build.js';
 import { BuildHud, BuildIcons, refNameKo } from './build-hud.js';
 import { BuildView } from './build-view.js';
 import { PLOT_REFRESH_EVENT, PlotSync } from './plot-sync.js';
+import { PLACE_EVENT, openPlaceAt } from './explore-place.js';
 import { buildMapInfo } from './map-info.js';
 import { DEFAULT_CAM_MODE, EYE_Y, NPC_FACE_Y, cycleCamMode, dialogShot, toggleMirror, toggleThirdPerson, type CamMode } from './dialog-shot.js';
 import { FirstPersonHands } from './viewmodel.js';
@@ -39,7 +40,7 @@ import { Buddy } from './buddy.js';
 import { SeasonWeather } from './season.js';
 import { clampPitch, firstPersonDir, followCamera, makeCamFollow, viewErrorDeg } from './cam-follow.js';
 import { TEACHER_NPC_ID, disposePlate, makePlate, npcTalkScore, pickableNpc, plateText, teacherDef, teacherTarget } from './visitor.js';
-import { BLOCK_PALETTE, WORLD_TIME_HOUR, type WorldSetupChoice } from '@lcw/content';
+import { BLOCK_PALETTE, WORLD_TIME_FLOWS, WORLD_TIME_HOUR, type WorldSetupChoice } from '@lcw/content';
 import { browserStore } from './identity.js';
 import { blockTokenMap, plotSnapshot, publishShowroom } from './showroom.js';
 import { NPCS, SCENES, WANDERERS, buildTownSteps, npcTalkable, sceneRoute, standHeight, talkSpotFor, terrainHeight, type NpcDef, type NpcLook, type Spot } from './town.js';
@@ -370,6 +371,11 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   await yieldToMain();
   let heldItem: THREE.Group | null = null;
   let heldKey: string | null = null;
+  // R2904①: the pickaxe tier in hand decides which ores break (sim-core pickTier; the server checks owned tools)
+  // R2904①: the screen mirrors the server (mineTierOf owned tools): a pickaxe bought in the shop or kept in the bag lets the
+  // child mine its ores without first having it in hand; the best of what is owned and what is held
+  let ownedTier = 0;
+  builder.state.mineTier = () => Math.max(pickTier(heldKey), ownedTier);
 
   const npcs = new Map<string, NpcRt>();
   for (const def of NPCS) {
@@ -604,6 +610,15 @@ ${line(s.help)}` : line(s.text), 4000);
   let fallLastY = 0;
   let fallLastZ = 0;
   let lastPicked = -1;
+  /** the thing in the child's hand (model, hands overlay, heldKey): one place for a pick, a gift and a bag refresh */
+  const setHeld = (itemKey: string | null): void => {
+    if (itemKey === heldKey) return;
+    if (heldItem) player.hand.remove(heldItem);
+    heldItem = itemKey ? makeItemModel(itemKey) : null;
+    heldKey = itemKey;
+    if (heldItem) player.hand.add(heldItem);
+    hands.setItem(itemKey);
+  };
   const slotPicked = (i: number): void => {
     // R326: while the hotbar shows the carried blocks, picking a slot picks a block, never eats what the bag holds there
     if (blockBarShown()) return;
@@ -611,6 +626,7 @@ ${line(s.help)}` : line(s.text), 4000);
     const again = i === lastPicked;
     lastPicked = i;
     if (!k) return;
+    setHeld(k);
     for (const cb of holdListeners) cb(k);
     if (again) for (const cb of useListeners) cb(k);
   };
@@ -787,6 +803,46 @@ ${line(s.help)}` : line(s.text), 4000);
     sfx.play('ui.open');
     buildHud.openChest(builder.inv, hud.selectedSlot);
   };
+  /**
+   * R2904① a loot chest of the open land (an old cabin's, a mine's): a tap / click on it opens it on the server once
+   * (blocks into the hand and chest, a tool into the child's things) and the HUD says what was in it. True when the
+   * aim was such a chest (the press does nothing else then).
+   */
+  let lootBusy = false;
+  let lastLoot: { chest: string; blocks: Array<[number, number]>; item: string | null } | null = null;
+  const blockKeyOf = (id: number): string => BLOCK_PALETTE.find((b) => b.id === id)?.key ?? '';
+  const tryLoot = (cell: { x: number; y: number; z: number } | undefined | null): boolean => {
+    if (!cell || world.getBlock(cell.x, cell.y, cell.z) !== BK.chest || !lootChestAt(cell.x, cell.y, cell.z)) return false;
+    const s = plotSync;
+    if (!s || builder.guestCells) {
+      buildHud?.say(W.lootDenied, false);
+      return true;
+    }
+    if (lootBusy) return true;
+    lootBusy = true;
+    sfx.play('ui.open');
+    void s.openLoot(cell).then((r) => {
+      lootBusy = false;
+      if (plotSync !== s) return;
+      if (!r.ok) {
+        buildHud?.say(r.reason === 'offline' ? W.lootOffline : W.lootDenied, false);
+        return;
+      }
+      if (r.repeated) {
+        buildHud?.say(W.lootAgain, false);
+        return;
+      }
+      sfx.play('item.get');
+      if (!reduceMotion) effects.burst(cell.x + 0.5, cell.y + 1, cell.z + 0.5, new THREE.Color(0xffc53d), 30, 3);
+      const names = r.blocks.map(([id, n]) => `${BLOCK_NAMES_KO[blockKeyOf(id)] ?? W.blockWord} ×${n}`);
+      if (r.item) names.unshift(ITEM_NAMES_KO[r.item] ?? r.item);
+      hud.notice(`${W.lootFound} ${names.join(' · ')}`, 5000);
+      lastLoot = { chest: `${cell.x},${cell.y},${cell.z}`, blocks: r.blocks, item: r.item };
+      // a tool from the chest is the child's own now: the bag and the menus read it again
+      if (r.item) window.dispatchEvent(new Event(PLOT_REFRESH_EVENT));
+    });
+    return true;
+  };
   buildHud = new BuildHud(
     hud.root,
     icons,
@@ -949,6 +1005,10 @@ ${line(s.help)}` : line(s.text), 4000);
     aim = aimAt(e.clientX, e.clientY);
     if (e.pointerType === 'mouse' && kind === 'place') {
       hold.lastPlace = now;
+      if (tryLoot(aim?.hit)) {
+        hold = null;
+        return;
+      }
       doPlace();
     }
   };
@@ -974,6 +1034,7 @@ ${line(s.help)}` : line(s.text), 4000);
         // a click: open the chest when it is the chest, otherwise nothing (breaking needs a hold)
         const a = aimAt(e.clientX, e.clientY);
         if (a && builder.isChest(a.hit.x, a.hit.y, a.hit.z)) openChest();
+        else tryLoot(a?.hit);
       }
       return;
     }
@@ -982,6 +1043,7 @@ ${line(s.help)}` : line(s.text), 4000);
       openChest();
       return;
     }
+    if (performance.now() - h.t0 < 450 && tryLoot(a?.hit)) return;
     if (h.kind === 'place' && performance.now() - h.t0 < 450) {
       aim = a;
       doPlace();
@@ -1900,6 +1962,25 @@ ${line(s.help)}` : line(s.text), 4000);
   /** The HUD place name: the plot is the friend's on a guest pass. */
   const sceneTitle = (id: SceneId): string => (id === 'build_plot' && builder.guestCells ? W.friendPlot : SCENE_TITLES_KO[id]);
 
+  /**
+   * R2904① the HUD's place name past the town's streets (explore-place.ts): the open land, the desert, the snowfield,
+   * a lakeside, an old cabin or mine; back in town the scene's own title again (unless a scene walk set it already).
+   */
+  let openPlace: OpenPlace | null = null;
+  let placeClock = 1;
+  const updatePlace = (): void => {
+    const p = openPlaceAt(body.x, body.z);
+    if (p === openPlace) return;
+    openPlace = p;
+    if (p) hud.setScene(PLACE_NAMES_KO[p]);
+    else if (!travel) hud.setScene(sceneTitle(currentScene));
+    try {
+      window.dispatchEvent(new CustomEvent(PLACE_EVENT, { detail: { place: p } }));
+    } catch {
+      /* no window (tests) */
+    }
+  };
+
   const startBuildAccess = (a: BuildAccess): void => {
     plotSync?.stop();
     plotSync = null;
@@ -2264,6 +2345,11 @@ ${line(s.help)}` : line(s.text), 4000);
     effects.update(dt);
     sky.update(dt, player.root.position);
     hud.tickStatus(sky.hour, body.y);
+    placeClock += dt;
+    if (placeClock > 0.5) {
+      placeClock = 0;
+      updatePlace();
+    }
     buddy?.update(dt, body.x, body.y, body.z, viewYaw(), (x, z, fromY) => standHeight(world, x, z, fromY));
     weather?.update(dt, camera.position);
     chunkMats.sync(sky);
@@ -2456,11 +2542,7 @@ ${line(s.help)}` : line(s.text), 4000);
       if (slot < 0) slot = hud.selectedSlot;
       hotbar[slot] = itemKey;
       hud.putItem(slot, itemKey);
-      if (heldItem) player.hand.remove(heldItem);
-      heldItem = makeItemModel(itemKey);
-      heldKey = itemKey;
-      player.hand.add(heldItem);
-      hands.setItem(itemKey);
+      setHeld(itemKey);
       const hp = new THREE.Vector3();
       player.hand.getWorldPosition(hp);
       effects.sparkle(hp.x, hp.y, hp.z);
@@ -2473,12 +2555,10 @@ ${line(s.help)}` : line(s.text), 4000);
         hotbar[i] = k;
         hud.setItem(i, k);
       }
-      if (heldItem && heldKey && !hotbar.includes(heldKey)) {
-        player.hand.remove(heldItem);
-        heldItem = null;
-        heldKey = null;
-        hands.setItem(null);
-      }
+      if (heldItem && heldKey && !hotbar.includes(heldKey)) setHeld(null);
+    },
+    setOwnedTools(keys) {
+      ownedTier = mineTierOf(keys);
     },
     takeItem(itemKey) {
       const slot = hotbar.lastIndexOf(itemKey);
@@ -2555,6 +2635,8 @@ ${line(s.help)}` : line(s.text), 4000);
       }
       // null (a lesson, no world made): the town's own daytime, no weather, no animal friend
       sky.hour = look ? WORLD_TIME_HOUR[look.time] : skyDefaultHour;
+      // R2904①: only a world made with "Day and night" turns to night; a lesson (null) keeps its fixed hour
+      sky.timeFlows = look ? WORLD_TIME_FLOWS[look.time] === true : false;
       // the sky repaints itself only while time flows: paint the chosen hour now (colours, sun, light)
       sky.apply();
       if (!look) return;
@@ -2940,7 +3022,8 @@ ${line(s.help)}` : line(s.text), 4000);
       autopilot = [];
       body.x = p.x;
       body.z = p.z;
-      body.y = standHeight(world, p.x, p.z, Math.ceil(p.y ?? 40));
+      // `exact`: the feet at p.y as given (a cave floor under the town ground, where standHeight looks no lower than y -8)
+      body.y = p.exact && p.y !== undefined ? p.y : standHeight(world, p.x, p.z, Math.ceil(p.y ?? 40));
       body.vx = body.vy = body.vz = 0;
       playerYaw = camYaw = p.yaw;
       camPitch = p.pitch ?? 0.3;
@@ -2969,6 +3052,9 @@ ${line(s.help)}` : line(s.text), 4000);
         arrival: lastArrival ?? undefined,
         ground: { near: chunks.outstanding(body.x, body.z, FIRST_RING), view: chunks.outstanding(body.x, body.z, viewChunks) },
         scene: currentScene,
+        // R2904① where on the open land (null in town) and the last loot chest opened
+        place: openPlace,
+        lastLoot,
         // yaw: where the view looks (the real-play check tells a look input that did not turn the view from a bot miss)
         player: { x: body.x, y: body.y, z: body.z, yaw: Math.round(camYaw * 1000) / 1000 },
         view: (() => {

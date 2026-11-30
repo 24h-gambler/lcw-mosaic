@@ -40,6 +40,7 @@ import {
   type ShopItemDef
 } from '@lcw/content';
 import { scoreUtterance } from '@lcw/converse';
+import { blockRef, ORE_BLOCKS, oreKeyOf, TUNING } from '@lcw/sim-core';
 import { indexedPrice } from './economy.js';
 import { itemKeyOfCard, landingPlace } from './review.js';
 import { runInTransaction, type EdgePlatformDb, type SqliteExecutor, type WorldDO } from './storage.js';
@@ -137,7 +138,7 @@ function sellPrices(world: WorldDO, playerId: string): Record<string, number> {
 }
 
 /** Owned shop things by key (bag, chest, worn), from the child's items. */
-function ownedCounts(world: WorldDO, playerId: string): Record<string, number> {
+export function ownedCounts(world: WorldDO, playerId: string): Record<string, number> {
   const out: Record<string, number> = {};
   for (const r of world.sql.all<{ id: string }>(
     "select id from items where owner = ? and location in ('bag', 'hotbar', 'socket', 'equipped', 'chest')",
@@ -147,6 +148,44 @@ function ownedCounts(world: WorldDO, playerId: string): Record<string, number> {
     if (shopItem(k)) out[k] = (out[k] ?? 0) + 1;
   }
   return out;
+}
+
+/** R2904① dug ore by mineral key (TUNING.mining.ores) → block id. */
+export const ORE_BY_KEY = new Map(ORE_BLOCKS.map((id) => [oreKeyOf(id)!, id] as const));
+/** What a dug ore sells for (the TUNING price of that mineral), by ore key. */
+export function orePrices(): Record<string, number> {
+  return Object.fromEntries([...ORE_BY_KEY.keys()].map((k) => [k, TUNING.mining.ores[k]?.price ?? 0]));
+}
+
+/** Ore sold today (KST), in coins. */
+export function oreSoldToday(sql: SqliteExecutor, playerId: string, nowMs: number): number {
+  const r = sql.get<{ s: number | null }>("select sum(delta) as s from ledger where player = ? and reason like 'ore:%' and at >= ?", [playerId, kstDayStart(nowMs)]);
+  return Math.max(0, Number(r?.s ?? 0));
+}
+
+/** For GET /v1/shop: the child's dug ore (from the saved build stock, no world load) and what each sells for. */
+export function oreView(world: WorldDO, playerId: string, nowMs: number) {
+  const ores: Record<string, number> = {};
+  let row: { data: string } | undefined;
+  try {
+    row = world.sql.get<{ data: string }>('select data from plot_inv where player = ?', [playerId]);
+  } catch {
+    row = undefined; // no plot yet
+  }
+  if (row) {
+    try {
+      const inv = JSON.parse(row.data) as { slots?: Array<{ ref?: string; n?: number } | null>; chest?: Record<string, number> };
+      for (const [k, id] of ORE_BY_KEY) {
+        const ref = blockRef(id);
+        let n = Number(inv.chest?.[ref] ?? 0);
+        for (const s of inv.slots ?? []) if (s?.ref === ref) n += Number(s.n ?? 0);
+        if (n > 0) ores[k] = n;
+      }
+    } catch {
+      /* unreadable: none shown */
+    }
+  }
+  return { ores, ore_prices: orePrices(), ore_sold_today: (() => { try { return oreSoldToday(world.sql, playerId, nowMs); } catch { return 0; } })(), ore_cap: COIN_RULES.oreSellDailyCap };
 }
 
 function tableExists(sql: SqliteExecutor, name: string): boolean {
@@ -232,7 +271,7 @@ const ClaimSchema = z.object({
 });
 const RoomSchema = z.string().regex(/^[A-Za-z0-9_:.-]{1,96}$/);
 /** What the child said for a trade step (WP-509: both sides speak before a trade goes through). */
-const SaidSchema = z.object({ transcript: z.string().max(300), stt_source: z.string().max(24).default('device'), confidence: z.number().min(0).max(1).default(0.9) });
+export const SaidSchema = z.object({ transcript: z.string().max(300), stt_source: z.string().max(24).default('device'), confidence: z.number().min(0).max(1).default(0.9) });
 const OfferSchema = z.object({
   player_id: z.string().min(1).max(64),
   world_id: z.string().min(1).max(96),
@@ -248,7 +287,21 @@ const AcceptSchema = OfferActSchema.extend({ room: RoomSchema, said: SaidSchema 
  * Scores a trade line on the server (no AI call) and logs it as the child's utterance, so it counts like any other
  * sentence (the talk goal, the parent's numbers). Returns whether it passed.
  */
-function scoreTradeLine(deps: ShopDeps, p: { playerId: string; worldId: string; room: string; target: string; said: z.infer<typeof SaidSchema>; nowMs: number }): { pass: boolean; missed: string[] } {
+export function scoreTradeLine(
+  deps: ShopDeps,
+  p: {
+    playerId: string;
+    worldId: string;
+    room: string;
+    target: string;
+    said: z.infer<typeof SaidSchema>;
+    nowMs: number;
+    /** R2904①: a line said at the workbench or to the shopkeeper while selling ore is the child's own (solo, to the npc / self) */
+    ctx?: string;
+    kind?: 'solo' | 'multi';
+    to?: 'peer' | 'npc' | 'self';
+  }
+): { pass: boolean; missed: string[] } {
   const level = (deps.db.sql.get<{ level: string }>('select level from players where id = ?', [p.playerId])?.level ?? 'L1') as 'L1';
   const r = scoreUtterance({ targetText: p.target, spokenTranscript: p.said.transcript, level, hintLevel: 'full' });
   const words = p.said.transcript.trim().split(/\s+/).filter(Boolean).length;
@@ -257,10 +310,10 @@ function scoreTradeLine(deps: ShopDeps, p: { playerId: string; worldId: string; 
     player_id: p.playerId,
     world_id: p.worldId,
     session_id: `trade-${p.room}`,
-    session_kind: 'multi',
-    ctx: 'trade',
+    session_kind: p.kind ?? 'multi',
+    ctx: p.ctx ?? 'trade',
     mode: 'read',
-    interlocutor: 'peer',
+    interlocutor: p.to ?? 'peer',
     first_text: p.said.transcript,
     target_text: p.target,
     final_text: p.said.transcript,
@@ -374,6 +427,8 @@ export function mountShopRoutes(app: Hono, deps: ShopDeps): void {
       earn_cap: COIN_RULES.soloDailyCap,
       sell_back_pct: COIN_RULES.sellBackPct,
       sell_prices: sellPrices(world, playerId),
+      // R2904① dug ore and what it sells for (POST /v1/shop/sell-ore, said in English)
+      ...oreView(world, playerId, now),
       ...questsView(deps, world, playerId, now)
     });
   });

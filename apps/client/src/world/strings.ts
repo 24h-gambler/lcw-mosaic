@@ -133,6 +133,10 @@ const WORLD_STRINGS_KO = {
   restoreTownNone: '이 근처는 처음 그대로예요',
   restoreTownOffline: '인터넷이 돌아오면 다시 눌러 주세요',
   restoreTownDenied: '내 월드에서만 되돌릴 수 있어요',
+  lootFound: '보물 상자를 열었어요!',
+  lootAgain: '이 상자는 이미 열었어요',
+  lootOffline: '인터넷이 돌아오면 다시 열어 봐요',
+  lootDenied: '내 월드에서만 열 수 있어요',
   close: '닫기',
   syncSaved: '저장됨',
   syncSaving: '저장 중…',
@@ -251,6 +255,10 @@ const WORLD_STRINGS_EN: typeof WORLD_STRINGS_KO = {
   restoreTownNone: 'Nothing changed around here',
   restoreTownOffline: 'Try again when the internet is back',
   restoreTownDenied: 'Only in your own world',
+  lootFound: 'You opened a treasure chest!',
+  lootAgain: 'You already opened this chest',
+  lootOffline: 'Try again when the internet is back',
+  lootDenied: 'Only in your own world',
   close: 'Close',
   syncSaved: 'Saved',
   syncSaving: 'Saving…',
@@ -308,6 +316,9 @@ const BUILD_REASONS_KO_SRC: Readonly<Record<string, string>> = {
   occupied: '이미 뭔가 있어요',
   no_block: '여기엔 부술 게 없어요',
   unbreakable: '이건 부술 수 없어요',
+  needs_pickaxe: '곡괭이를 들어야 캘 수 있어요 · 가게에서 구해요',
+  needs_iron_pickaxe: '철 곡괭이를 들어야 캘 수 있어요',
+  needs_drill: '드릴을 들어야 캘 수 있어요',
   not_buildable: '이건 놓을 수 없어요',
   no_support: '가구는 바닥 위에 놓아요',
   bag_full: '손이 가득 찼어요',
@@ -333,6 +344,9 @@ const BUILD_REASONS_KO_EN: Readonly<Record<string, string>> = {
   occupied: 'Something is already there',
   no_block: 'Nothing to break here',
   unbreakable: "This can't be broken",
+  needs_pickaxe: 'Hold a pickaxe to mine this · Get one at the shop',
+  needs_iron_pickaxe: 'Hold an iron pickaxe to mine this',
+  needs_drill: 'Hold a drill to mine this',
   not_buildable: "This can't be placed",
   no_support: 'Put furniture on the floor',
   bag_full: 'Your hands are full',
@@ -371,7 +385,10 @@ const BLOCK_NAMES_KO_SRC: Readonly<Record<string, string>> = {
   door: '문', glass: '유리', stained_glass: '색유리', torch: '횃불', lantern: '등불', roof_tile_red: '빨간 지붕',
   roof_tile_blue: '파란 지붕', roof_slate: '석판 지붕', thatch: '초가 지붕', wool_white: '흰 양털', wool_red: '빨간 양털',
   wool_yellow: '노란 양털', wool_blue: '파란 양털', wool_green: '초록 양털', carpet: '카펫', flower_pot_block: '화분',
-  leaves: '나뭇잎', hay_bale: '건초', jar_shelf: '꿀단지 선반', scaffold: '발판', nameplate: '문패'
+  leaves: '나뭇잎', hay_bale: '건초', jar_shelf: '꿀단지 선반', scaffold: '발판', nameplate: '문패',
+  // R2904① what the open land gives (dug ore, the biomes' ground)
+  coal_ore: '석탄', iron_ore: '철', gold_ore: '금', ruby_ore: '루비', diamond_ore: '다이아몬드',
+  snow_block: '눈', sandstone: '사암', cactus: '선인장', ice: '얼음'
 };
 const BLOCK_NAMES_KO_EN: Readonly<Record<string, string>> = {
   grass: 'Grass', dirt: 'Dirt', sand: 'Sand', gravel: 'Gravel', stone: 'Stone', cobblestone: 'Cobblestone', stone_brick: 'Stone brick',
@@ -380,7 +397,9 @@ const BLOCK_NAMES_KO_EN: Readonly<Record<string, string>> = {
   door: 'Door', glass: 'Glass', stained_glass: 'Stained glass', torch: 'Torch', lantern: 'Lantern', roof_tile_red: 'Red roof',
   roof_tile_blue: 'Blue roof', roof_slate: 'Slate roof', thatch: 'Thatch roof', wool_white: 'White wool', wool_red: 'Red wool',
   wool_yellow: 'Yellow wool', wool_blue: 'Blue wool', wool_green: 'Green wool', carpet: 'Carpet', flower_pot_block: 'Flower pot',
-  leaves: 'Leaves', hay_bale: 'Hay bale', jar_shelf: 'Honey jar shelf', scaffold: 'Scaffold', nameplate: 'Name sign'
+  leaves: 'Leaves', hay_bale: 'Hay bale', jar_shelf: 'Honey jar shelf', scaffold: 'Scaffold', nameplate: 'Name sign',
+  coal_ore: 'Coal', iron_ore: 'Iron', gold_ore: 'Gold', ruby_ore: 'Ruby', diamond_ore: 'Diamond',
+  snow_block: 'Snow', sandstone: 'Sandstone', cactus: 'Cactus', ice: 'Ice'
 };
 export const BLOCK_NAMES_KO = biTable(BLOCK_NAMES_KO_EN, BLOCK_NAMES_KO_SRC);
 
@@ -419,6 +438,26 @@ export const SCENE_TITLES_EN: Record<keyof typeof SCENE_TITLES_KO_SRC, string> =
   open_hill: 'Windy Hill'
 };
 export const SCENE_TITLES_KO: Record<keyof typeof SCENE_TITLES_KO_SRC, string> = biTable(SCENE_TITLES_EN, SCENE_TITLES_KO_SRC);
+
+/** R2904① places of the open land past the town (engine: the HUD's place name while exploring). */
+const PLACE_NAMES_KO_SRC = {
+  open_land: '열린 땅',
+  desert: '모래 사막',
+  snowfield: '눈 땅',
+  lakeside: '호숫가',
+  old_cabin: '낡은 오두막',
+  old_mine: '낡은 광산'
+};
+export const PLACE_NAMES_EN: Record<keyof typeof PLACE_NAMES_KO_SRC, string> = {
+  open_land: 'Open Land',
+  desert: 'Sand Desert',
+  snowfield: 'Snowfield',
+  lakeside: 'Lakeside',
+  old_cabin: 'Old Cabin',
+  old_mine: 'Old Mine'
+};
+export const PLACE_NAMES_KO: Record<keyof typeof PLACE_NAMES_KO_SRC, string> = biTable(PLACE_NAMES_EN, PLACE_NAMES_KO_SRC);
+export type OpenPlace = keyof typeof PLACE_NAMES_KO_SRC;
 
 /** Vertical band names (docs/03 3.2) next to the scene title on the HUD. Keys are TUNING.verticalBands ids. */
 const BAND_NAMES_KO_SRC = {
@@ -661,6 +700,7 @@ const NAME_PAIRS: ReadonlyMap<string, Bi> = (() => {
   add(SCENE_TITLES_EN, SCENE_TITLES_KO_SRC);
   add(SECTOR_NAMES_KO_EN, SECTOR_NAMES_KO_SRC);
   add(BAND_NAMES_KO_EN, BAND_NAMES_KO_SRC);
+  add(PLACE_NAMES_EN, PLACE_NAMES_KO_SRC);
   // a friend's plot is a scene title too (engine sceneTitle, main #123)
   add({ friendPlot: WORLD_STRINGS_EN.friendPlot }, { friendPlot: WORLD_STRINGS_KO.friendPlot });
   return m;

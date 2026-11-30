@@ -8,4 +8,5 @@ export * from './domains.js';
 export * from './town.js';
 export * from './town-guard.js';
 export * from './plot.js';
+export * from './craft.js';
 export * from './room.js';

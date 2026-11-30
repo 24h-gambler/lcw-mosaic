@@ -28,6 +28,11 @@ export interface ShopView {
   day: string;
   challenge: { key: string; placed: number; goal: number };
   quests: QuestView[];
+  /** R2904① dug ore in the build stock by ore key, its shop price, what was sold today and the day cap. */
+  ores?: Record<string, number>;
+  ore_prices?: Record<string, number>;
+  ore_sold_today?: number;
+  ore_cap?: number;
 }
 export interface OfferView {
   id: string;
@@ -47,8 +52,35 @@ export interface OffersView {
   coins_total: number;
 }
 
-export type ShopError = 'guest' | 'network' | 'auth' | 'seat' | 'short_of_coins' | 'not_found' | 'closed' | 'not_done' | 'too_many' | 'say_again' | 'server';
-export type ShopResult<T> = { ok: true; data: T } | { ok: false; error: ShopError; need?: number };
+export type ShopError =
+  | 'guest'
+  | 'network'
+  | 'auth'
+  | 'seat'
+  | 'short_of_coins'
+  | 'not_found'
+  | 'closed'
+  | 'not_done'
+  | 'too_many'
+  | 'say_again'
+  | 'server'
+  /** R2904①: the sale line did not pass / inputs short / tool owned / ore short / today's ore cap */
+  | 'say_it'
+  | 'missing'
+  | 'owned'
+  | 'not_enough'
+  | 'ore_cap';
+export type ShopResult<T> = { ok: true; data: T } | { ok: false; error: ShopError; need?: number; missing?: Array<[number, number]> };
+const REFUSALS: Record<string, ShopError> = {
+  short_of_coins: 'short_of_coins',
+  not_done: 'not_done',
+  too_many_offers: 'too_many',
+  say_it: 'say_it',
+  missing: 'missing',
+  owned: 'owned',
+  not_enough: 'not_enough',
+  ore_cap: 'ore_cap'
+};
 
 async function call<T>(auth: FrameAuth, path: string, body: unknown | undefined, f: Fetch | undefined): Promise<ShopResult<T>> {
   if (!auth.token) return { ok: false, error: 'guest' };
@@ -70,10 +102,8 @@ async function call<T>(auth: FrameAuth, path: string, body: unknown | undefined,
   if (res.status === 404) return { ok: false, error: 'not_found' };
   if (res.status === 422 && j.error === 'say_it_again') return { ok: false, error: 'say_again' };
   if (res.status === 409) {
-    const e = j.error;
-    const error: ShopError =
-      e === 'short_of_coins' ? 'short_of_coins' : e === 'not_done' ? 'not_done' : e === 'too_many_offers' ? 'too_many' : 'closed';
-    return { ok: false, error, ...(typeof j.need === 'number' ? { need: j.need } : {}) };
+    const error: ShopError = REFUSALS[String(j.error)] ?? 'closed';
+    return { ok: false, error, ...(typeof j.need === 'number' ? { need: j.need } : {}), ...(Array.isArray(j.missing) ? { missing: j.missing as Array<[number, number]> } : {}) };
   }
   if (!res.ok) return { ok: false, error: 'server' };
   return { ok: true, data: j as T };
@@ -113,6 +143,37 @@ export const makeOffer = (auth: FrameAuth, itemId: string, price: number, said: 
 export const acceptOffer = (auth: FrameAuth, offerId: string, said: SaidLine, f?: Fetch) =>
   call<{ ok: true; item_id: string; paid: number; coins_total: number }>(auth, '/v1/p2p/accept', { offer_id: offerId, said }, f);
 export const cancelOffer = (auth: FrameAuth, offerId: string, f?: Fetch) => call<{ ok: true; coins_total: number }>(auth, '/v1/p2p/cancel', { offer_id: offerId }, f);
+
+/** R2904① the build stock (plot inventory: hand slots + chest, refs `b<id>`) — what the workbench and ore sale count. */
+export interface StockView {
+  slots: Array<{ ref: string; n: number } | null>;
+  chest: Record<string, number>;
+}
+export const fetchStock = async (auth: FrameAuth, f?: Fetch): Promise<ShopResult<StockView>> => {
+  const r = await call<{ inv?: StockView }>(auth, '/v1/plot', undefined, f);
+  return r.ok ? { ok: true, data: r.data.inv ?? { slots: [], chest: {} } } : r;
+};
+/** How many of block `id` the stock holds. */
+export function stockOf(inv: StockView | null, id: number): number {
+  if (!inv) return 0;
+  const ref = `b${id}`;
+  return (inv.chest[ref] ?? 0) + inv.slots.reduce((a, s) => a + (s?.ref === ref ? s.n : 0), 0);
+}
+const refreshPlot = (): void => {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(PLOT_REFRESH_EVENT));
+};
+/** R2904① the workbench: the server takes the inputs and gives the result (blocks → build stock, a tool → bag). */
+export const craftThing = async (auth: FrameAuth, recipe: string, said: SaidLine | undefined, f?: Fetch) => {
+  const r = await call<{ ok: true; recipe: string; item_id: string | null; said: { pass: boolean } | null }>(auth, '/v1/craft', { recipe, ...(said ? { said } : {}) }, f);
+  if (r.ok) refreshPlot();
+  return r;
+};
+/** R2904① sell dug ore to the shopkeeper: the English sale line must pass; a resend of the same request pays once. */
+export const sellOre = async (auth: FrameAuth, ore: string, n: number, said: SaidLine, requestId: string, f?: Fetch) => {
+  const r = await call<{ ok: true; ore: string; sold: number; paid: number; coins_total: number }>(auth, '/v1/shop/sell-ore', { ore, n, said, request_id: requestId }, f);
+  if (r.ok) refreshPlot();
+  return r;
+};
 
 /**
  * "Say it in English" from the shop window: the App opens the shopkeeper's dialog with this thing's order lines (the

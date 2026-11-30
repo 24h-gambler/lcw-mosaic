@@ -43,12 +43,23 @@ export const SITE_PUBLIC_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
 export const SITE_SCHEMA = `
 create table if not exists site_event_daily (day text not null, event text not null, path text not null, n integer not null, primary key (day, event, path));
 create table if not exists site_consults (id text primary key, created_at integer not null, name text not null, contact text not null, grade text not null, days text not null, note text not null, handled_at integer);
-create table if not exists site_limits (k text not null, hour integer not null, n integer not null, primary key (k, hour))
+create table if not exists site_limits (k text not null, hour integer not null, n integer not null, primary key (k, hour));
+create table if not exists site_event_src_daily (day text not null, event text not null, src text not null, n integer not null, primary key (day, event, src))
 `;
+
+/**
+ * R2886: a campaign key the page carried from the landing link's utm (`reel:lcw-parent-price-1`). Counted per
+ * (day, event, src) next to the path counters, only when present. A campaign name, not a visitor: nothing identifies
+ * a person.
+ */
+export const EVENT_SRC = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
+/** Source rows a single day may hold (a flood of made-up campaign names cannot grow the table). */
+export const SITE_SRC_ROWS_PER_DAY = 500;
 
 const EventBody = z.object({
   event: z.enum(SITE_EVENTS),
-  path: z.string().max(200)
+  path: z.string().max(200),
+  src: z.string().max(64).optional()
 });
 
 const PHONE = /^[0-9+\-\s()]{9,20}$/;
@@ -108,6 +119,17 @@ export function buildSiteApp(d: SiteDeps): Hono {
       'insert into site_event_daily (day, event, path, n) values (?, ?, ?, 1) on conflict(day, event, path) do update set n = n + 1',
       [day, p.data.event, path]
     );
+    const src = p.data.src && EVENT_SRC.test(p.data.src) ? p.data.src : null;
+    if (src) {
+      const known = d.sql.get('select 1 as x from site_event_src_daily where day = ? and event = ? and src = ?', [day, p.data.event, src]);
+      const room = known || (d.sql.get<{ n: number }>('select count(*) as n from site_event_src_daily where day = ?', [day])?.n ?? 0) < SITE_SRC_ROWS_PER_DAY;
+      if (room) {
+        d.sql.run(
+          'insert into site_event_src_daily (day, event, src, n) values (?, ?, ?, 1) on conflict(day, event, src) do update set n = n + 1',
+          [day, p.data.event, src]
+        );
+      }
+    }
     c.header('cache-control', 'no-store');
     return c.body(null, 204);
   });
@@ -157,6 +179,15 @@ export function buildSiteApp(d: SiteDeps): Hono {
     return c.json(
       d.sql.all('select day, event, path, n from site_event_daily where day >= ? order by day desc, event, path', [since])
     );
+  });
+  /** R2886: per source totals over the window (visits → pricing view → checkout start → checkout done). */
+  app.get('/v1/admin/site/sources', (c) => {
+    const days = Math.min(90, Math.max(1, Number(c.req.query('days') ?? 30) || 30));
+    const since = kstDay(d.nowMs() - (days - 1) * 86_400_000);
+    return c.json({
+      days,
+      rows: d.sql.all('select src, event, sum(n) as n from site_event_src_daily where day >= ? group by src, event order by src, event', [since])
+    });
   });
   return app;
 }

@@ -20,7 +20,7 @@
  */
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { PLAN_PRICES_KRW, TERM_DAYS } from '@lcw/quota';
+import { EXTRA_SEATS_MAX_PER_ORDER, EXTRA_SEAT_PRICES_KRW, PLAN_PRICES_KRW, TERM_DAYS } from '@lcw/quota';
 import { extendSeatPaid, issueSeats } from './seats.js';
 import type { SqliteExecutor } from './storage.js';
 
@@ -28,6 +28,12 @@ export const BILLING_SCHEMA = `
 create table if not exists billing_orders (id text primary key, plan text not null, term text not null, amount_krw integer not null, player_id text, payer_name text not null, contact text not null, origin text not null, mode text not null, status text not null, payment_key text, created_at integer not null, paid_at integer, seat_order_id text, fail_reason text);
 create index if not exists billing_orders_status on billing_orders (status, created_at)
 `;
+
+/**
+ * Where an order came from (R2886): a short campaign key the page carried from the landing link's utm (e.g.
+ * `reel:lcw-parent-price-1`, `wws:order-lcw`). Not a person: no id, no address. Lower case, digits and `._:-` only.
+ */
+export const ORDER_SRC = /^[a-z0-9][a-z0-9._:-]{0,63}$/;
 
 /** What a done order did to the seat, so a reload of the done page says the same as the first answer. */
 function seatKind(o: { status: string; fail_reason: string | null }): { seat?: 'seat_extended' | 'seat_issued' } {
@@ -58,6 +64,8 @@ export const BILLING_PUBLIC_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
   ['POST', /^\/v1\/billing\/confirm$/]
 ];
 
+export type BillingPlan = 'solo' | 'duo' | 'extra';
+
 export type BillingMode = 'test' | 'live';
 export type BillingStatus = 'transfer_wait' | 'pending_payment' | 'paid' | 'seat_issued' | 'failed';
 
@@ -77,13 +85,17 @@ const PHONE = /^[0-9+\-\s()]{9,20}$/;
 const MAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CheckoutBody = z
   .object({
-    plan: z.enum(['solo', 'duo']),
+    plan: z.enum(['solo', 'duo', 'extra']),
     term: z.enum(['month', 'year']),
+    /** Extra seats only: how many (1..EXTRA_SEATS_MAX_PER_ORDER). */
+    seats: z.number().int().min(1).max(EXTRA_SEATS_MAX_PER_ORDER).optional(),
     payer_name: z.string().trim().min(1).max(40),
     contact: z.string().trim().min(5).max(80),
-    from: z.enum(['world', 'try', 'pricing']).default('pricing')
+    from: z.enum(['world', 'try', 'pricing']).default('pricing'),
+    src: z.string().regex(ORDER_SRC).optional()
   })
   .strict()
+  .refine((b) => (b.plan === 'extra') === (b.seats !== undefined), { message: 'seats is for extra seats only', path: ['seats'] })
   .refine((b) => (PHONE.test(b.contact) && b.contact.replace(/\D/g, '').length >= 9) || MAIL.test(b.contact), {
     message: 'contact must be a phone number or an e-mail address',
     path: ['contact']
@@ -105,9 +117,11 @@ const b64 = (s: string) => btoa(s);
 
 type OrderRow = {
   id: string;
-  plan: 'solo' | 'duo';
+  plan: BillingPlan;
   term: 'month' | 'year';
   amount_krw: number;
+  seats: number | null;
+  src: string | null;
   player_id: string | null;
   payer_name: string;
   contact: string;
@@ -121,8 +135,26 @@ type OrderRow = {
   fail_reason: string | null;
 };
 
+/** The server amount of an order: plan prices, extra seats × the seat price. Never a number from the request. */
+export function orderAmountKrw(plan: BillingPlan, term: 'month' | 'year', seats?: number): number {
+  return plan === 'extra' ? EXTRA_SEAT_PRICES_KRW[term] * (seats ?? 1) : PLAN_PRICES_KRW[plan][term];
+}
+
+export function orderName(plan: BillingPlan, term: 'month' | 'year', seats?: number | null): string {
+  const t = term === 'year' ? '1년' : '1개월';
+  return plan === 'extra' ? `LCW 좌석 추가 ${seats ?? 1}석 ${t}` : `LCW ${plan === 'duo' ? 'Duo' : 'Solo'} ${t}`;
+}
+
+/** billing_orders predates seats/src (R2886): add the columns once on an existing database. */
+function migrateBilling(sql: SqliteExecutor): void {
+  const cols = sql.all<{ name: string }>('pragma table_info(billing_orders)').map((c) => c.name);
+  if (!cols.includes('seats')) sql.exec('alter table billing_orders add column seats integer');
+  if (!cols.includes('src')) sql.exec('alter table billing_orders add column src text');
+}
+
 export function buildBillingApp(d: BillingDeps): Hono {
   d.sql.exec(BILLING_SCHEMA);
+  migrateBilling(d.sql);
   const app = new Hono();
   const mode = billingMode(d.toss);
   const f = d.fetchImpl ?? ((i: string, x?: RequestInit) => globalThis.fetch(i, x));
@@ -135,6 +167,8 @@ export function buildBillingApp(d: BillingDeps): Hono {
       mode,
       ...(mode === 'live' ? { client_key: d.toss.clientKey } : {}),
       plans: PLAN_PRICES_KRW,
+      extra_seat: EXTRA_SEAT_PRICES_KRW,
+      extra_seats_max: EXTRA_SEATS_MAX_PER_ORDER,
       term_days: TERM_DAYS
     });
   });
@@ -151,14 +185,14 @@ export function buildBillingApp(d: BillingDeps): Hono {
     if (used >= CHECKOUTS_PER_HOUR_PER_CLIENT) return c.json({ error: 'too_many' }, 429);
     d.sql.run('insert into site_limits (k, hour, n) values (?, ?, 1) on conflict(k, hour) do update set n = n + 1', [key, hour]);
     const q = p.data;
-    const amount = PLAN_PRICES_KRW[q.plan][q.term];
+    const amount = orderAmountKrw(q.plan, q.term, q.seats);
     const playerId = await d.deviceChild(c.req.raw);
     // Toss order ids: 6–64 chars of [A-Za-z0-9_-].
     const id = `lcw-${hex(d.randomBytes(12))}`;
     const status: BillingStatus = mode === 'live' ? 'pending_payment' : 'transfer_wait';
     d.sql.run(
-      'insert into billing_orders (id, plan, term, amount_krw, player_id, payer_name, contact, origin, mode, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, q.plan, q.term, amount, playerId, q.payer_name, q.contact, q.from, mode, status, now]
+      'insert into billing_orders (id, plan, term, amount_krw, seats, src, player_id, payer_name, contact, origin, mode, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, q.plan, q.term, amount, q.seats ?? null, q.src ?? null, playerId, q.payer_name, q.contact, q.from, mode, status, now]
     );
     return c.json(
       {
@@ -168,7 +202,8 @@ export function buildBillingApp(d: BillingDeps): Hono {
         amount_krw: amount,
         plan: q.plan,
         term: q.term,
-        order_name: `LCW ${q.plan === 'duo' ? 'Duo' : 'Solo'} ${q.term === 'year' ? '1년' : '1개월'}`,
+        ...(q.plan === 'extra' ? { seats: q.seats } : {}),
+        order_name: orderName(q.plan, q.term, q.seats),
         child_bound: playerId !== null
       },
       201
@@ -261,6 +296,25 @@ export function buildBillingApp(d: BillingDeps): Hono {
       [d.nowMs() - 30 * 86_400_000]
     );
     return c.json({ mode, orders: rows.map(({ payment_key: _k, ...r }) => r) });
+  });
+
+  /**
+   * R2886 price check by real payment: per source (the landing link's utm, `-` when none) how many orders were started
+   * (checkout), are waiting for the transfer, were paid (card confirmed or the operator issued the seat after the
+   * transfer), and the paid won. Numbers only — no names or contacts.
+   */
+  app.get('/v1/admin/billing/sources', (c) => {
+    const days = Math.min(365, Math.max(1, Number(c.req.query('days') ?? 30) || 30));
+    const rows = d.sql.all<{ src: string; plan: string; term: string; checkouts: number; transfer_wait: number; paid: number; failed: number; paid_krw: number }>(
+      `select coalesce(src, '-') as src, plan, term, count(*) as checkouts,
+              sum(case when status = 'transfer_wait' then 1 else 0 end) as transfer_wait,
+              sum(case when status in ('paid', 'seat_issued') then 1 else 0 end) as paid,
+              sum(case when status = 'failed' then 1 else 0 end) as failed,
+              sum(case when status in ('paid', 'seat_issued') then amount_krw else 0 end) as paid_krw
+       from billing_orders where created_at > ? group by coalesce(src, '-'), plan, term order by checkouts desc limit 200`,
+      [d.nowMs() - days * 86_400_000]
+    );
+    return c.json({ mode, days, rows });
   });
 
   /** The operator closed a transfer order (issued the seat with the issue button, or the money never came). */

@@ -11,8 +11,11 @@ import {
   VoxelWorld,
   buildTown,
   fillNaturalChunk,
+  NATURAL_MIN_SURFACE,
   naturalBlock,
+  naturalColumn,
   naturalHeight,
+  structureAt,
   naturalSurfaceChunkRange,
   terrainHeight
 } from '../index.js';
@@ -77,19 +80,29 @@ describe('natural ground (R2861①)', () => {
       const z = -3000 + ((i * 104729) % 9000);
       const h = naturalHeight(x, z);
       maxH = Math.max(maxH, h);
-      expect(h).toBeGreaterThanOrEqual(0);
-      expect(naturalBlock(x, h, z)).toBe(BK.grass);
+      expect(h).toBeGreaterThanOrEqual(NATURAL_MIN_SURFACE);
+      if (structureAt(x, z)) continue;
+      // R2904①: the top is the biome's (grass, desert sand, snow, a lake's bed)
+      expect(naturalBlock(x, h, z)).toBe(naturalColumn(x, z).top);
       for (let y = h + 1; y < h + 9; y++) if (naturalBlock(x, y, z) === BK.log) trees++;
     }
     expect(maxH).toBeGreaterThan(12);
     expect(trees).toBeGreaterThan(20); // log cells over sampled columns: ~1 tree per 190 m²
-    // a trunk stands on grass
-    for (let x = -400; x < -300; x++) {
-      for (let z = 400; z < 420; z++) {
-        const h = naturalHeight(x, z);
-        if (naturalBlock(x, h + 1, z) === BK.log) expect(naturalBlock(x, h, z)).toBe(BK.grass);
+    // a trunk stands on its ground (grass in the meadow, snow in the snow land; a cactus on sand)
+    let trunks = 0;
+    for (const [xa, za] of [[-400, 120], [-400, -400], [-400, 600]] as const) {
+      for (let x = xa; x < xa + 100; x++) {
+        for (let z = za; z < za + 20; z++) {
+          const h = naturalHeight(x, z);
+          const up = naturalBlock(x, h + 1, z);
+          if (up === BK.log || up === BK.cactus) {
+            trunks++;
+            expect(naturalBlock(x, h, z)).toBe(up === BK.cactus ? BK.sand : naturalColumn(x, z).biome === 'snow' ? BK.snow : BK.grass);
+          }
+        }
       }
     }
+    expect(trunks).toBeGreaterThan(5);
   });
 
   it('the deep holds pockets and veins down to a bedrock floor at yMin that nothing goes under', () => {
@@ -101,7 +114,8 @@ describe('natural ground (R2861①)', () => {
       }
     }
     for (const id of [BK.stone, BK.gravel, BK.granite, BK.marble, BK.dirt]) expect(seen.get(id) ?? 0).toBeGreaterThan(0);
-    expect(seen.get(0) ?? 0).toBe(0); // no caves of air: what is dug is what a child dug
+    // R2904①: caves only in the mine band (TUNING.mining.caves); above it nothing is open that a child did not dig
+    for (let y = -10; y > TUNING.mining.caves.top; y--) for (let i = 0; i < 60; i++) expect(naturalBlock(i * 13, y, i * 29 - 700)).not.toBe(0);
     for (let i = 0; i < 50; i++) expect(naturalBlock(i * 101, TUNING.world.yMin, -i * 77)).toBe(BK.road + 1); // bedrock (6)
   });
 
@@ -110,10 +124,11 @@ describe('natural ground (R2861①)', () => {
     expect(w.getBlock(5000, -900, -5000)).not.toBe(0);
     expect(w.chunks.size).toBe(0);
     const h = naturalHeight(5000, -5000);
-    expect(w.getBlock(5000, h, -5000)).toBe(BK.grass);
+    const top = naturalColumn(5000, -5000).top;
+    expect(w.getBlock(5000, h, -5000)).toBe(top);
     w.setBlock({ id: 'k', townRules: true }, 5000, h + 1, -5000, BK.brick);
     expect(w.chunks.size).toBe(1);
-    expect(w.getBlock(5000, h, -5000)).toBe(BK.grass);
+    expect(w.getBlock(5000, h, -5000)).toBe(top);
     expect(w.getBlock(5000, h + 1, -5000)).toBe(BK.brick);
     // a bare grid stays bare
     expect(new VoxelWorld(undefined, { natural: false }).getBlock(5000, -900, -5000)).toBe(0);

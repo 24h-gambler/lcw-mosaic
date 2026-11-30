@@ -56,7 +56,8 @@ create table if not exists plot_cells (x integer not null, y integer not null, z
 create table if not exists plot_furniture (x integer not null, y integer not null, z integer not null, k text not null, rot integer not null, primary key (x, y, z));
 create table if not exists plot_inv (player text primary key, data text not null, rev integer not null);
 create table if not exists plot_journal (seq integer primary key autoincrement, at integer not null, actor text not null, batch text, ops text not null, results text not null);
-create table if not exists plot_guest_cells (grant_id text not null, x integer not null, y integer not null, z integer not null, primary key (grant_id, x, y, z))
+create table if not exists plot_guest_cells (grant_id text not null, x integer not null, y integer not null, z integer not null, primary key (grant_id, x, y, z));
+create table if not exists loot_opened (player text not null, chest text not null, at integer not null, primary key (player, chest))
 `;
 
 let baseTown: VoxelWorld | null = null;
@@ -194,7 +195,11 @@ export class PlotStore {
    * the host's carried blocks and may break only what they placed under this pass: the host's own build, the chest
    * and the slots are never theirs to change ('not_yours'). Their cells are remembered per pass.
    */
-  applyOps(rawOps: unknown[], nowMs: number, opts: { simulateCrashMidTx?: boolean; batch?: string; guestGrant?: string; scope?: BuildScope } = {}): PlotOpsResult {
+  applyOps(
+    rawOps: unknown[],
+    nowMs: number,
+    opts: { simulateCrashMidTx?: boolean; batch?: string; guestGrant?: string; scope?: BuildScope; mineTier?: () => number } = {}
+  ): PlotOpsResult {
     const batch = typeof opts.batch === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(opts.batch) ? opts.batch : null;
     if (batch) {
       // The same batch sent again (the reply was lost, or the app closed mid-request): answer what it did then.
@@ -208,6 +213,8 @@ export class PlotStore {
     const ops = rawOps.slice(0, OPS_PER_REQUEST_MAX);
     // R326: a lesson builds on the plot only (the platform sets the scope from the token, never the body)
     this.state.scope = opts.scope ?? 'world';
+    // R2904①: the best pickaxe the child owns (asked only when an ore is broken); a guest brings none of theirs here
+    this.state.mineTier = opts.guestGrant ? undefined : opts.mineTier;
     const results: PlotOpsResult['results'] = [];
     const touched = new Set<string>();
     const touchedFurniture = new Set<string>();
@@ -323,6 +330,31 @@ export class PlotStore {
       throw err;
     }
     return true;
+  }
+
+  /**
+   * R2904① a server-side change of the build stock that is not a build op (a loot chest opened, a recipe made, ore sold):
+   * `edit` changes a copy of the inventory (throw to refuse: nothing is written), `extra` writes the rest of the same
+   * step (items, ledger, loot record) in the same transaction, and a journal line names it. The in-memory inventory
+   * becomes the copy only after the commit, so a failed step leaves the store as it was.
+   */
+  exchange<T>(nowMs: number, op: Record<string, unknown>, edit: (inv: PlotInventory) => T, extra?: (out: T) => void): { out: T; inv: PlotInventory; rev: number } {
+    const next = JSON.parse(JSON.stringify(this.state.inv)) as PlotInventory;
+    const out = edit(next);
+    runInTransaction(this.sql, () => {
+      extra?.(out);
+      const nextRev = this.rev + 1;
+      this.sql.run('insert or replace into plot_inv (player, data, rev) values (?, ?, ?)', [this.playerId, JSON.stringify(next), nextRev]);
+      this.sql.run('insert into plot_journal (at, actor, ops, results) values (?, ?, ?, ?)', [nowMs, this.playerId, JSON.stringify([op]), '[{"ok":true}]']);
+      this.rev = nextRev;
+    });
+    this.state.inv = next;
+    return { out, inv: next, rev: this.rev };
+  }
+
+  /** The current build stock (read only: change it through exchange or applyOps). */
+  get inventory(): PlotInventory {
+    return this.state.inv;
   }
 
   /**

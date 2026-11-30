@@ -67,7 +67,18 @@ export const BK = {
   terracottaHoney: 67,
   flowerBlue: 68,
   chalkboard: 69,
-  stoneBrick: 70
+  stoneBrick: 70,
+  // R2904① ores of the deep (natural.ts naturalOre, mined with a pickaxe of their tier: plot.ts oreTier)
+  coalOre: 71,
+  ironOre: 72,
+  goldOre: 73,
+  rubyOre: 74,
+  diamondOre: 75,
+  // R2904① open land (natural.ts biomes): the snow land's ground, the desert's under-sand, its cactus, lake ice
+  snow: 13,
+  sandstone: 37,
+  cactus: 76,
+  ice: 77
 } as const;
 
 // ---- Deterministic hash + value noise (no Math.random, docs/03 3.3 결정론).

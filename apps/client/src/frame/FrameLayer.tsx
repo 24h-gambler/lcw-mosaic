@@ -24,6 +24,7 @@ import { OPEN_SHOP_EVENT, OPEN_TRADE_EVENT } from './shop-api.js';
 import { SHOP_STRINGS } from './shop-strings.js';
 import { openShopOn } from './menu/ShopPanel.js';
 import { say } from '../world/lang.js';
+import { PLACE_EVENT } from '../world/explore-place.js';
 
 export interface FrameLayerProps {
   world: WorldHandle | null;
@@ -44,11 +45,15 @@ export interface FrameLayerProps {
 /**
  * The one-time coin tip ("Spend them here…"): only on a free screen — no dialog or shell card, menu closed, not in a
  * lesson — for a child who can buy. Not while solo play is stopped (a spent trial or a stopped seat cannot buy, so the
- * tip would promise what the shop refuses); it waits, unseen, until play comes back.
+ * tip would promise what the shop refuses); it waits, unseen, until play comes back. Not while exploring the open land
+ * (R2904① verifier r6: the box covered the view out there; the shop is in town) — and once shown it goes away by
+ * itself after SHOP_TIP_MS (seen), so it never sits over the world.
  */
-export function shopTipShown(o: { blocked: boolean; menuOpen: boolean; guest: boolean; unseen: boolean; lessonOn: boolean; soloStopped: boolean }): boolean {
-  return !o.blocked && !o.menuOpen && !o.guest && o.unseen && !o.lessonOn && !o.soloStopped;
+export function shopTipShown(o: { blocked: boolean; menuOpen: boolean; guest: boolean; unseen: boolean; lessonOn: boolean; soloStopped: boolean; exploring?: boolean }): boolean {
+  return !o.blocked && !o.menuOpen && !o.guest && o.unseen && !o.lessonOn && !o.soloStopped && !o.exploring;
 }
+/** How long the coin tip stays before it counts as seen and goes. */
+export const SHOP_TIP_MS = 12_000;
 
 /** Who the frame asks the server as (same tokens the review and build paths use). */
 export function frameAuthOf(id: PlayerIdentity | null, studentToken: string | null): FrameAuth {
@@ -123,6 +128,11 @@ export function applyFrameLang(): string {
 export function bagKeys(v: ItemsView): Array<string | null> {
   const bag = v.items.filter((t) => t.location === 'bag').map((t) => t.item_key);
   return Array.from({ length: 5 }, (_, i) => bag[i] ?? null);
+}
+
+/** Every thing the child owns (the server's mineTierOf counts bag, hotbar, socket, equipped and chest): the screen's ore rule. */
+export function ownedKeys(v: ItemsView): string[] {
+  return v.items.filter((t) => ['bag', 'hotbar', 'socket', 'equipped', 'chest'].includes(t.location)).map((t) => t.item_key);
 }
 
 export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = false, teacher = false, cardOpen = false }: FrameLayerProps): React.ReactElement | null {
@@ -200,6 +210,7 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
       // a linked child in a lesson sees the lesson's coins (the lesson layer sets them), not the home ledger
       if (typeof v.coins_total === 'number' && !(lessonOn && auth.kind === 'child')) world?.setCoins?.(v.coins_total);
       world?.setBag?.(bagKeys(v));
+      world?.setOwnedTools?.(ownedKeys(v));
     },
     [world, lessonOn, auth.kind]
   );
@@ -307,6 +318,27 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
       /* private window */
     }
   }, []);
+  // R2904① out on the open land (engine explore-place.ts): the tip waits for the town
+  const [exploring, setExploring] = useState(false);
+  useEffect(() => {
+    const on = (e: Event): void => setExploring(Boolean((e as CustomEvent<{ place: string | null }>).detail?.place));
+    window.addEventListener(PLACE_EVENT, on);
+    return () => window.removeEventListener(PLACE_EVENT, on);
+  }, []);
+  const tipOn = shopTipShown({
+    blocked,
+    menuOpen: menu !== null,
+    guest: auth.kind === 'guest',
+    unseen: shopTip,
+    lessonOn,
+    soloStopped: identity?.kind === 'child' && !identity.playAllowed,
+    exploring
+  });
+  useEffect(() => {
+    if (!tipOn) return;
+    const t = window.setTimeout(dropShopTip, SHOP_TIP_MS);
+    return () => window.clearTimeout(t);
+  }, [tipOn, dropShopTip]);
 
   // A dialog opening (an NPC, the teacher) takes the screen: the menu steps aside.
   useEffect(() => {
@@ -362,14 +394,7 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
           ) : null}
         </button>
       ) : null}
-      {shopTipShown({
-        blocked,
-        menuOpen: menu !== null,
-        guest: auth.kind === 'guest',
-        unseen: shopTip,
-        lessonOn,
-        soloStopped: identity?.kind === 'child' && !identity.playAllowed
-      }) ? (
+      {tipOn ? (
         <div className="lcw-shoptip" role="note">
           <span>{say(SHOP_STRINGS.helpSpend).text}</span>
           {say(SHOP_STRINGS.helpSpend).help ? (

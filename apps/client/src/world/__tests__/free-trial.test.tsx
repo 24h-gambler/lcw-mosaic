@@ -145,6 +145,9 @@ describe('R326 free trial on the device', () => {
     expect(shopTipShown({ ...free, blocked: true })).toBe(false);
     // a spent trial cannot buy: the coin tip waits (unseen) until play comes back
     expect(shopTipShown({ ...free, soloStopped: true })).toBe(false);
+    // R2904① out on the open land the tip waits for the town (it covered the exploring view)
+    expect(shopTipShown({ ...free, exploring: true })).toBe(false);
+    expect(shopTipShown({ ...free, exploring: false })).toBe(true);
 
     const g = globalThis as unknown as { localStorage?: Pick<Storage, 'getItem' | 'setItem'> };
     const had = g.localStorage;

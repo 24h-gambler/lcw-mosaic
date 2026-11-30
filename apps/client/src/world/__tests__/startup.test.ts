@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { CHUNK_SIZE, VoxelWorld, naturalHeight, naturalSurfaceChunkRange } from '@lcw/sim-core';
+import { CHUNK_SIZE, VoxelWorld, NATURAL_MIN_SURFACE, naturalHeight, naturalSurfaceChunkRange } from '@lcw/sim-core';
 import { COLOR_TOKENS } from '@lcw/ui';
 import { ChunkRenderer, extractPadded } from '../chunks.js';
 import { PAD } from '../mesher.js';
@@ -146,6 +146,7 @@ describe('the open land streams in (R2861①)', () => {
     expect(r.triangles).toBeGreaterThan(0);
     // the ground beside the tunnel is still the deep stone
     expect(w.getBlock(x, y, z + 1)).not.toBe(0);
-    expect(naturalHeight(x, z)).toBeGreaterThanOrEqual(0);
+    // the column is natural ground (R2904①: a lake bed may sit a few metres under 0, never under NATURAL_MIN_SURFACE)
+    expect(naturalHeight(x, z)).toBeGreaterThanOrEqual(NATURAL_MIN_SURFACE);
   });
 });

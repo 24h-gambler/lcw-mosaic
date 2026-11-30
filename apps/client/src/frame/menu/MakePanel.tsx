@@ -11,6 +11,7 @@ import { SHOP_STRINGS as S } from '../shop-strings.js';
 import { claimQuest, fetchShop, type ShopView } from '../shop-api.js';
 import type { MenuPanelProps } from './types.js';
 import { T, openShopOn } from './ShopPanel.js';
+import { Workbench } from './OpenLandPanels.js';
 
 const MAKE_CSS = `
 .lcw-menu .lcw-chal{display:grid;gap:8px;padding:12px;border:2px solid var(--c-ink-900);border-radius:12px;background:var(--c-sun);box-shadow:var(--shadow)}
@@ -149,6 +150,7 @@ export function MakePanel(props: MenuPanelProps): React.ReactElement {
         </div>
       </section>
       {note ? <div className="lcw-msg" role="status">{note}</div> : null}
+      <Workbench {...props} owned={owned} onMade={load} />
       <h3>
         <T s={S.quests} />
       </h3>

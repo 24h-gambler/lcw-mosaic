@@ -328,6 +328,32 @@ export class PlotSync {
     return { ok: true, restored };
   }
 
+  /**
+   * R2904① open a loot chest of the open land (an old cabin's, a mine's: sim-core lootChestAt). The server checks the
+   * chest, gives its blocks to the build stock and its tool to the child's things, once per child; then the plot is
+   * read again so the hand shows them. What is still on its way goes up first. Not on a guest pass.
+   */
+  async openLoot(at: { x: number; y: number; z: number }): Promise<
+    { ok: true; repeated: boolean; blocks: Array<[number, number]>; item: string | null } | { ok: false; reason: 'offline' | 'denied' | 'no_chest' }
+  > {
+    if (this.stopped || this.o.pass) return { ok: false, reason: 'denied' };
+    await this.flush();
+    if (this.inFlight || this.queue.length > 0) return { ok: false, reason: 'offline' };
+    let out: { repeated?: unknown; blocks?: unknown; item?: unknown };
+    try {
+      const res = await this.fetchFn(`${this.o.base ?? ''}/v1/world/loot`, { method: 'POST', headers: this.headers(), body: JSON.stringify(at) });
+      if (res.status === 401 || res.status === 403) return { ok: false, reason: 'denied' };
+      if (res.status === 404) return { ok: false, reason: 'no_chest' };
+      if (!res.ok) return { ok: false, reason: 'offline' };
+      out = (await res.json()) as typeof out;
+    } catch {
+      return { ok: false, reason: 'offline' };
+    }
+    await this.resync();
+    const blocks = Array.isArray(out.blocks) ? (out.blocks as Array<[number, number]>).filter((b) => Array.isArray(b) && b.length === 2) : [];
+    return { ok: true, repeated: out.repeated === true, blocks, item: typeof out.item === 'string' ? out.item : null };
+  }
+
   private async resync(): Promise<void> {
     this.reading = true;
     try {

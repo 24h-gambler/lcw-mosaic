@@ -876,6 +876,11 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
   soloWrite('/v1/shop/buy', 'invalid_buy_request', (b) => ({ item_key: b.item_key, request_id: b.request_id }));
   soloWrite('/v1/shop/sell', 'invalid_sell_request', (b) => ({ item_id: b.item_id }));
   soloWrite('/v1/quests/claim', 'invalid_claim', (b) => ({ quest: b.quest }));
+  // R2904① the open land: a loot chest (where it stands), the workbench (which recipe, the sentence) and selling dug ore
+  // (which ore, how many, the sentence): the child's own build stock and ledger only (explore.ts)
+  soloWrite('/v1/world/loot', 'invalid_loot_request', (b) => ({ x: b.x, y: b.y, z: b.z }));
+  soloWrite('/v1/craft', 'invalid_craft_request', (b) => ({ recipe: b.recipe, said: b.said }));
+  soloWrite('/v1/shop/sell-ore', 'invalid_sell_request', (b) => ({ ore: b.ore, n: b.n, said: b.said, request_id: b.request_id }));
   // Trades are seen by the people in the same room, and the server names the room from the token exactly as the
   // multi room does (room.ts roomSeatFor): a lesson's room or the family's room, never a name the client sends.
   const tradeRoom = async (req: Request): Promise<string | null> => {

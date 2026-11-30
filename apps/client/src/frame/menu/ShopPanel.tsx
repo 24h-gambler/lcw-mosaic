@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { COIN_RULES, SHOP_CATALOG, SHOP_CATEGORIES, SHOP_CATEGORY_NAMES, shopItem, starPrice, tradeLines, type ShopCategory, type ShopItemDef } from '@lcw/content';
 import { SayLine, type Said } from './SayLine.js';
+import { OreSale } from './OpenLandPanels.js';
 import { say } from '../../world/lang.js';
 import { SHOP_STRINGS as S, type Bi } from '../shop-strings.js';
 import {
@@ -232,7 +233,10 @@ export function ShopPanel(props: MenuPanelProps): React.ReactElement {
         </div>
       ) : null}
       {cat === 'trade' ? (
-        <TradeView {...props} listPrices={view?.prices ?? {}} sellPrices={view?.sell_prices ?? {}} onCoins={setCoinsOnly} />
+        <>
+          <OreSale {...props} view={view} onCoins={setCoinsOnly} reload={load} />
+          <TradeView {...props} listPrices={view?.prices ?? {}} sellPrices={view?.sell_prices ?? {}} onCoins={setCoinsOnly} />
+        </>
       ) : (
         <ul className="lcw-goods">
           {SHOP_CATALOG.filter((i) => i.cat === cat).map((i) => {

@@ -219,6 +219,12 @@ export interface WorldHandle {
   /** Headless screenshot tools only: stand at (x, z), look along yaw (first person pitch 0.3 = level), at an hour. */
   debugPose?(p: { x: number; z: number; y?: number; exact?: boolean; yaw: number; pitch?: number; hour?: number }): void;
   /**
+   * Headless clip tools only (?shots=1, tools/site-play-clips.mjs room-make, R329): one build step through the same
+   * builder rules a click uses — `take` moves a stack from the plot chest into a hotbar slot, `place` puts the slot's
+   * block or furniture into a cell (the room check, the place sound and the HUD slots follow as after a click).
+   */
+  debugBuild?(op: { take: string; n: number; slot: number } | { place: { x: number; y: number; z: number }; slot: number }): { ok: boolean; reason?: string };
+  /**
    * Star chip from an outside count (a lesson's stars, server-summed): the chip shows this number and celebrate()
    * no longer adds to it, so a star is never counted twice. null hands the chip back to celebrate().
    */

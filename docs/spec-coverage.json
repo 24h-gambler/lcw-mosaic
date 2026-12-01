@@ -544,12 +544,12 @@
         "apps/web/src/__tests__/site.test.tsx::shows the one-line title, the captioned real-game clip, both entrances and the try CTA",
         "tools/smoke-live.mjs",
         "apps/web/src/__tests__/checkout.test.tsx::the intro lives at /about (and an in-app `/` shows it); its header and hero go to /world/",
-        "apps/edge/src/__tests__/world-path.test.ts::`/` answers 302 to /world/ with its query, /about and other pages are left alone"
+        "apps/edge/src/__tests__/world-path.test.ts::a first visit to `/` answers 302 to /about (with its query) and sets the revisit marker; other pages are left alone"
       ],
       "evidence": [
         "apps/web/src/site/pages/Landing.tsx:20"
       ],
-      "note": "소개 사이트 페이지(14). R326: 서비스 주소 `/` 는 월드 시작 화면으로 302, 소개는 `/about`, 머리글·히어로 '지금 플레이' → /world/"
+      "note": "소개 사이트 페이지(14). R329: 서비스 주소 `/` 는 첫 방문이면 `/about`, 재방문(lcw_seen)·수업 코드면 월드 시작 화면으로 302, 머리글·히어로 '지금 플레이' → /world/"
     },
     "W02": {
       "kind": "screen",

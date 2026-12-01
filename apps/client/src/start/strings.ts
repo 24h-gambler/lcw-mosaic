@@ -34,7 +34,8 @@ export const START_STRINGS = {
   signUp: bi('Sign up', '가입하기'),
   signUpHint: bi('Sign up to make your own world', '가입하면 내 월드를 만들 수 있어요'),
   signIn: bi('I have an account · Sign in', '이미 가입했어요 · 로그인'),
-  tryIt: bi('Try it for 3 minutes', '3분 체험해 보기'),
+  /** R329: a side line, not a third button — a taste without an account, once a day on this device (apps/edge/src/free-play.ts) */
+  tryIt: bi('No account yet? A 3-minute taste, once a day', '가입 없이 3분 맛보기 · 하루 한 번'),
   lessonJoin: bi('Join the class: enter code', '수업 참가: 숫자 6개 입력'),
   lessonCodeLabel: bi('6-digit class number from your teacher', '선생님이 알려 준 숫자 6개'),
   lessonCodeGo: bi('Join', '들어가기'),
@@ -43,6 +44,8 @@ export const START_STRINGS = {
   lessonJoined: (name: string) => bi(`Joining as ${name}…`, `${name} 이름표로 들어가는 중이에요`),
   lessonJoinFailed: bi("That number didn't work. Check it and try again.", '그 숫자로 못 들어갔어요. 확인하고 다시 눌러 주세요.'),
   friendWorld: bi("Go to a friend's world: enter code", '친구 월드 가기: 코드 입력'),
+  /** R329: the world's first screen links back to the introduction (/about). */
+  intro: bi('See what LCW is', 'LCW 소개 보기'),
   codeLabel: bi('6-digit code from your friend', '친구가 알려 준 코드 6자리'),
   codeGo: bi('Go', '가기'),
   codeHint: bi("Enter the code to go to your friend's world", '코드를 넣으면 친구 월드로 가요'),

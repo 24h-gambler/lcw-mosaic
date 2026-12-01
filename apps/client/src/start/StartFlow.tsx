@@ -4,7 +4,7 @@
  * world, where the first-visit guide (G15) takes over. A returning child goes straight into their world.
  *
  * Dan 11-16 14:3x: a guest makes no world. The title offers a guest only "Sign up" (/signup), "I have an account ·
- * Sign in" (/signup?mode=signin) and "Try it for 3 minutes" (/try). A signed-in child picks the language to learn once
+ * Sign in" (/signup?mode=signin) and, as a side link since R329, the 3-minute taste (/try). A signed-in child picks the language to learn once
  * (English now; the others are listed as coming soon), kept on the device and with the child on the server, and the
  * screen speaks that language from then on with an optional Korean help line (world/lang.ts).
  *
@@ -354,7 +354,8 @@ export function StartFlow(props: StartFlowProps): React.ReactElement | null {
             <a className="lcw-btn lcw-btn--quiet" href={SIGN_IN_PATH} data-testid="start-signin">
               <Say line={X.signIn} help={helpKo} />
             </a>
-            <a className="lcw-btn lcw-btn--quiet" href={TRY_PATH} data-testid="start-try">
+            {/* R329: the 3-minute taste is a side line under sign up / sign in, with why it is short (no account, once a day) */}
+            <a className="lcw-start__link" href={TRY_PATH} data-testid="start-try">
               <Say line={X.tryIt} help={helpKo} />
             </a>
           </>
@@ -389,6 +390,10 @@ export function StartFlow(props: StartFlowProps): React.ReactElement | null {
         ) : null}
         <LessonJoin help={helpKo} fetchFn={fetchFn} onSession={joinedByCode} />
         <FriendWorld help={helpKo} />
+        {/* R329: one line back to the introduction, so the world's first screen is never a dead end. */}
+        <a className="lcw-start__link" href="/about" data-testid="start-intro">
+          <Say line={X.intro} help={helpKo} />
+        </a>
         <HelpKoToggle on={helpKo} />
       </div>
     </div>

@@ -33,6 +33,8 @@ export const NAV = {
   tutoring: '과외',
   pricing: '요금',
   try: `${TRY_MIN}분 체험`,
+  /** R329: the header names the account doors; the try stays a side line (landing hero, footer, world start screen). */
+  signin: '로그인',
   /** R326: the world itself (/world/ start screen: sign up, sign in, the 3-minute try, a friend's code). */
   playNow: '지금 플레이 ▶',
   menu: '메뉴',
@@ -50,10 +52,31 @@ export const HERO = {
   playersSub: '무엇을 할 수 있는지',
   /** R326: the main way in is the world itself (its start screen holds sign-up, sign-in, the try and a friend's code). */
   playCta: '지금 플레이 ▶',
-  playSub: '가입·로그인·3분 체험이 모두 월드 첫 화면에 있어요',
-  tryCta: `지금 ${TRY_MIN}분 체험`,
-  tryCtaLong: '설치도 가입도 없이 음료 한 잔 주문해 보기',
-  trySub: '브라우저에서 바로 시작해요. 목소리는 저장되지 않아요.'
+  playSub: '설치 없이 브라우저에서 바로 열려요',
+  /** R329: account doors straight from the explanation page (the world's start screen holds them too). */
+  signup: '가입하기',
+  signin: '로그인',
+  /** R329: the try is a side line under the main play button, with its reason (docs/01 §3 표, free-play.ts). */
+  tryCta: `가입 전에 ${TRY_MIN}분 맛보기 →`,
+  tryWhy: `가입 없이 음료 한 잔을 주문해 보는 맛보기예요. AI 없이 브라우저 음성 인식만 써서 서버 비용이 들지 않는 대신 주문 한 번(${TRY_MIN}분)·기기마다 하루 한 번이에요.`
+} as const;
+
+/**
+ * R329: real-play clips with sound on the explanation page (tools/site-play-clips.mjs records the live build; the voice
+ * is a synthetic adult demo, never a child). One line each, and where to try it yourself.
+ */
+export const PLAY_GALLERY = {
+  title: '실제 플레이 영상',
+  lead: '소리를 켜고 보세요. 실제 월드를 그대로 녹화했고, 말하는 목소리는 합성 음성 시연이에요.',
+  voiceTag: '실제 월드 화면 · 합성 음성 시연',
+  tryLabel: '바로 해 보기 →',
+  clips: {
+    'cafe-grow': { title: '카페 주문 · 별 1개 → 3개', line: '짧게 말하면 별 1개, 한 번 더 길게 말하면 문장이 자라 별 3개가 돼요.', to: '/try' },
+    'room-make': { title: '내 집 짓고 방 꾸미기', line: '벽·지붕·문을 쌓으면 방 검사가 빠진 걸 영어 문장으로 알려 줘요. 소리 내어 읽고 불빛·의자·탁자를 놓으면 ‘멋진 방이에요!’', to: '/world/' },
+    'trade-swap': { title: '가게에서 물물교환', line: '파란 돌을 헬멧과 바꾸자고 영어로 흥정해요.', to: '/world/' },
+    'luna-guide': { title: '안내인 루나 선생님', line: '선생님 캐릭터에게 영어로 가게 가는 길을 물으면 그 가게로 바로 데려다줘요.', to: '/world/' },
+    'adventure-meet': { title: '휘파람 바람 섬들 모험', line: '마음이 엉킨 섬 주민을 만나면 다정한 영어로 말을 걸어 친구로 만들어요.', to: '/adventure/' }
+  } as Readonly<Record<string, { title: string; line: string; to: string }>>
 } as const;
 
 /** 15-second loop (docs/14 §3): understandable with the sound off, captions on screen. */

@@ -8,8 +8,11 @@
  * Captions follow the clip's own marks so the story reads with the sound off (docs/14 §3).
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { MEDIA } from './copy.js';
+import { MEDIA, PLAY_GALLERY } from './copy.js';
 import { SITE_CLIPS, SITE_STILLS, type SiteClipKey, type SiteStillKey } from './media.js';
+import { PLAY_CLIPS } from './play-clips.js';
+import { SLink } from './SiteShell.js';
+import { track } from './track.js';
 import { prefersReducedMotion } from './sound.js';
 
 /** Index of the caption to show at time t: the last mark (in `order`) that has started. */
@@ -173,5 +176,59 @@ export function GameShot(props: { still: SiteStillKey; alt: string; sizes?: stri
       />
       <span className="s-tag s-clip-tag">{MEDIA.realTag}</span>
     </figure>
+  );
+}
+
+/** R329 gallery order: the cafe's growing sentence first, then making, trading, the teacher and the adventure. */
+export const PLAY_GALLERY_ORDER = ['cafe-grow', 'room-make', 'trade-swap', 'luna-guide', 'adventure-meet'] as const;
+
+/**
+ * Real-play clips with their sound (R329): the visitor presses play (controls, never auto-play with sound), nothing
+ * downloads before that but the poster (preload none). Only clips the capture tool actually recorded are shown.
+ */
+export function PlayGallery(): React.ReactElement {
+  const clips = PLAY_GALLERY_ORDER.filter((k) => k in PLAY_CLIPS && PLAY_GALLERY.clips[k]);
+  return (
+    <section className="s-sec" style={{ borderTop: 0 }} aria-labelledby="s-play-gallery" data-testid="play-gallery">
+      <div className="s-wrap">
+        <div className="s-sec-head">
+          <h2 className="s-h2" id="s-play-gallery">
+            {PLAY_GALLERY.title}
+          </h2>
+          <p className="s-lead">{PLAY_GALLERY.lead}</p>
+        </div>
+        <div className="s-gallery">
+          {clips.map((k) => {
+            const c = PLAY_CLIPS[k as keyof typeof PLAY_CLIPS];
+            const g = PLAY_GALLERY.clips[k]!;
+            return (
+              <figure key={k} className="s-card s-stack s-gallery-item" style={{ margin: 0 }} data-testid={`play-clip-${k}`}>
+                <div className="s-clip" style={{ aspectRatio: `${c.width} / ${c.height}` }}>
+                  <video
+                    src={c.src}
+                    poster={c.poster}
+                    width={c.width}
+                    height={c.height}
+                    controls
+                    playsInline
+                    preload="none"
+                    aria-label={`${g.title} — ${g.line}`}
+                    onPlay={() => track('play_clip')}
+                  />
+                  <span className="s-tag s-clip-tag">{PLAY_GALLERY.voiceTag}</span>
+                </div>
+                <figcaption className="s-stack" style={{ gap: 4 }}>
+                  <strong className="s-h3">{g.title}</strong>
+                  <span className="s-muted">{g.line}</span>
+                  <SLink to={g.to} className="s-btn s-btn-sky" style={{ justifySelf: 'start' }} data-cta={`clip-${k}`} onClick={() => track('play_clip_try')}>
+                    {PLAY_GALLERY.tryLabel}
+                  </SLink>
+                </figcaption>
+              </figure>
+            );
+          })}
+        </div>
+      </div>
+    </section>
   );
 }

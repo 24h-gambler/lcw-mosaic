@@ -78,8 +78,9 @@ export function SiteHeader(): React.ReactElement {
               {n.label}
             </SLink>
           ))}
-          <SLink to="/try" className="s-btn" style={{ marginLeft: 8 }}>
-            {NAV.try}
+          {/* R329: the header names the account door; the try is a side line (landing hero, footer, world start) */}
+          <SLink to="/signup?mode=signin" className="s-btn" style={{ marginLeft: 8 }} data-cta="signin">
+            {NAV.signin}
           </SLink>
           <SLink to={WORLD_START} className="s-btn s-btn-brand" data-cta="play" style={{ marginLeft: 8 }}>
             {NAV.playNow}
@@ -101,8 +102,8 @@ export function SiteHeader(): React.ReactElement {
             {n.label}
           </SLink>
         ))}
-        <SLink to="/try" onClick={() => setOpen(false)}>
-          {NAV.try}
+        <SLink to="/signup?mode=signin" onClick={() => setOpen(false)}>
+          {NAV.signin}
         </SLink>
         <SLink to={WORLD_START} data-cta="play" onClick={() => setOpen(false)}>
           {NAV.playNow}

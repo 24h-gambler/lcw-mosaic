@@ -1,6 +1,6 @@
 import React from 'react';
 import { HERO, LANDING, LOOP, LOOP_OFFERS, STEPS, STEP_GROW } from '../copy.js';
-import { GameClip } from '../GameMedia.js';
+import { GameClip, PlayGallery } from '../GameMedia.js';
 import { SLink, WORLD_START } from '../SiteShell.js';
 import { track } from '../track.js';
 import { LANDING_NOW as N } from '../copyNow.js';
@@ -42,6 +42,22 @@ export function LandingPage(): React.ReactElement {
                 {HERO.playCta}
               </SLink>
               <small className="s-muted">{HERO.playSub}</small>
+              {/* R329: account doors straight from here; the world's start screen holds them too */}
+              <span className="s-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <SLink to="/signup" className="s-btn" data-cta="signup" onClick={() => track('entrance_signup')}>
+                  {HERO.signup}
+                </SLink>
+                <SLink to="/signup?mode=signin" className="s-btn s-btn-ghost" data-cta="signin" onClick={() => track('entrance_signin')}>
+                  {HERO.signin}
+                </SLink>
+              </span>
+              {/* R329: the try is a side line under play, saying why it is short and once a day */}
+              <span className="s-try-line">
+                <SLink to="/try" data-cta="try" onClick={() => track('entrance_try')}>
+                  {HERO.tryCta}
+                </SLink>
+                <small className="s-muted">{HERO.tryWhy}</small>
+              </span>
             </div>
             <div className="s-entrances">
               <SLink to="/parents" className="s-btn s-btn-brand s-entrance" onClick={() => track('entrance_parents')}>
@@ -92,17 +108,7 @@ export function LandingPage(): React.ReactElement {
         </ol>
       </section>
 
-      <section className="s-tryband">
-        <div className="s-wrap s-tryband-in">
-          <div className="s-stack" style={{ gap: 4 }}>
-            <strong className="s-h2">{HERO.tryCtaLong}</strong>
-            <span>{HERO.trySub}</span>
-          </div>
-          <SLink to="/try" className="s-btn s-btn-brand s-btn-lg">
-            {HERO.tryCta} ▶
-          </SLink>
-        </div>
-      </section>
+      <PlayGallery />
 
       <section className="s-sec" style={{ borderTop: 0 }}>
         <div className="s-wrap s-split">

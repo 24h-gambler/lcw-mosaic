@@ -25,7 +25,13 @@ export const SITE_EVENTS = [
   // R326: the world entrance and the paid step
   'entrance_play',
   'checkout_start',
-  'checkout_done'
+  'checkout_done',
+  // R329: the explanation page's account doors, the try side line and the play clips
+  'entrance_signup',
+  'entrance_signin',
+  'entrance_try',
+  'play_clip',
+  'play_clip_try'
 ] as const;
 
 export const CONSULT_RETENTION_MS = 180 * 86_400_000;

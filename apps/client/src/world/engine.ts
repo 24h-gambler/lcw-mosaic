@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, lootChestAt, mineTierOf, parseRef, pickTier, toolBreakSeconds, type PlotOp } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, lootChestAt, mineTierOf, parseRef, pickTier, toolBreakSeconds, type ItemRef, type PlotOp } from '@lcw/sim-core';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
 import { SCENE_IDS } from './api.js';
 import { atlasSteps, TILE_PX } from './atlas.js';
@@ -3014,6 +3014,23 @@ ${line(s.help)}` : line(s.text), 4000);
       });
       return true;
     },
+    // headless clips only (?shots=1): one build step through the builder's own rules, like a click (R329 room-make)
+    debugBuild: !shotsMode
+      ? undefined
+      : (op) => {
+          const now = performance.now();
+          if ('take' in op) {
+            const r = builder.take(op.take as ItemRef, op.n, op.slot, now);
+            refreshBuildSlots();
+            return r;
+          }
+          const r = builder.place(op.place, op.slot, now);
+          if (r.ok) {
+            sfx.play('blk.place', { pitch: (Math.random() - 0.5) * 2 });
+            refreshBuildSlots();
+          }
+          return r;
+        },
     // headless pictures only (tools/visual-shots.mjs with ?shots=1, or a dev build): the same spot, view and hour
     // before and after a change. Not on the handle of a normal visit (no jumping around from the console).
     debugPose: !shotsMode

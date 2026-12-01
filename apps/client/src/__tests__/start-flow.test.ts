@@ -77,6 +77,26 @@ describe('start flow data (docs/08 §8.4 G07, Dan 11-16 R2555)', () => {
     expect([SIGN_UP_PATH, SIGN_IN_PATH, TRY_PATH]).toEqual(['/signup', '/signup?mode=signin', '/try']);
   });
 
+  it('R329: the first screen links back to the introduction (/about), with the Korean line', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../start/StartFlow.tsx', import.meta.url), 'utf8');
+    expect(src).toContain('data-testid="start-intro"');
+    expect(src).toContain('href="/about"');
+    expect(src).toContain('X.intro');
+    expect(START_STRINGS.intro.en).toBe('See what LCW is');
+    expect(START_STRINGS.intro.ko).toBe('LCW 소개 보기');
+  });
+
+  it('R329: the 3-minute taste is a side link (not a third big button) that says why it is short', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../start/StartFlow.tsx', import.meta.url), 'utf8');
+    const tag = /<a [^>]*data-testid="start-try"[^>]*>/.exec(src)?.[0] ?? '';
+    expect(tag).toContain('className="lcw-start__link"');
+    expect(tag).not.toContain('lcw-btn');
+    expect(START_STRINGS.tryIt.en).toMatch(/once a day/);
+    expect(START_STRINGS.tryIt.ko).toMatch(/하루 한 번/);
+  });
+
   it('the language to learn: kept with the child on the server, the server wins on a new device', async () => {
     const f = fakeFetch({
       'GET /v1/my-world': () => [200, { made: false, learn_lang: 'en' }],

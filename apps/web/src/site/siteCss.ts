@@ -150,6 +150,10 @@ export function siteCss(): string {
 .s-grow span:nth-child(3){border-color:${C.sun};animation-delay:.5s}
 
 /* try band */
+.s-try-line{display:grid;gap:2px;margin-top:6px}
+.s-try-line a{font-weight:700;color:${C['ink-900']};text-decoration:underline;text-underline-offset:3px;justify-self:start}
+.s-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:20px}
+.s-gallery-item video{display:block;width:100%;height:100%;object-fit:cover;background:${C['night-900']}}
 .s-tryband{background:${C.sun};border-top:2px solid ${C['ink-900']};border-bottom:2px solid ${C['ink-900']};padding:32px 0}
 .s-tryband-in{display:flex;flex-wrap:wrap;gap:24px;align-items:center;justify-content:space-between}
 

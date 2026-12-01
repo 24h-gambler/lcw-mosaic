@@ -7,8 +7,9 @@ import { App } from '../App.js';
 import { routeFromPath } from '../main.js';
 import { bestOfferMatch, wordHits } from '../tryFlow.js';
 import { PLAN_PRICES_KRW, SEAT_ADD_PRICES_KRW } from '@lcw/quota';
-import { FAQ, LEARN_PAGES, LOOP, PARENTS, PRICING, REFUND_RULE, TOUR } from '../site/copy.js';
-import { clipCaptionAt } from '../site/GameMedia.js';
+import { FAQ, HERO, LEARN_PAGES, LOOP, PARENTS, PLAY_GALLERY, PRICING, REFUND_RULE, TOUR } from '../site/copy.js';
+import { PLAY_GALLERY_ORDER, clipCaptionAt } from '../site/GameMedia.js';
+import { PLAY_CLIPS } from '../site/play-clips.js';
 import { SITE_CLIPS, SITE_STILLS } from '../site/media.js';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ import { SitePageView } from '../site/SiteRoot.js';
 import { SAMPLE_SNAPSHOTS, parseShowroomSnapshot } from '../site/showroom.js';
 import { siteCss } from '../site/siteCss.js';
 import { TryScene } from '../site/TryScene.js';
-import { chooseTryStage, worldCueFor } from '../site/TryWorld.js';
+import { chooseTryStage, hideHudLoading, worldCueFor } from '../site/TryWorld.js';
 import { allPages, fillShell, prerenderPage, robotsTxt } from '../site/prerender.js';
 import { TRY } from '../site/tryCopy.js';
 import { TRY_LOUDNESS_TRIES, TRY_RECOGNITION_ANSWER_MS, TRY_RECOGNITION_AUDIO_MS, cardOrderStars } from '../site/TrySpeak.js';
@@ -110,8 +111,73 @@ describe('W01 first screen', () => {
     }
     // nothing stale is left next to them (names are content-hashed)
     const named = new Set<string>([...Object.values(SITE_STILLS).flatMap((s) => [s.src, s.src480]), ...Object.values(SITE_CLIPS).flatMap((c) => [c.src, c.poster])]);
-    for (const f of readdirSync(join(pub, 'media'))) expect(named.has(`/media/${f}`), f).toBe(true);
+    for (const f of readdirSync(join(pub, 'media'), { withFileTypes: true })) if (f.isFile()) expect(named.has(`/media/${f.name}`), f.name).toBe(true);
     for (const og of SHARE_IMAGES) expect(existsSync(join(pub, 'og', `${og}.jpg`)), og).toBe(true);
+  });
+});
+
+describe('R329 explanation page: play first, account doors, real-play clips with sound, the try as a side line', () => {
+  it('puts play first, then sign-up and sign-in, then the try with its reason; no big try band', () => {
+    const page = render('/about');
+    // the hero itself (the header above it carries its own sign-in door)
+    const html = page.slice(page.indexOf('class="s-hero"'));
+    const at = (s: string) => html.indexOf(s);
+    expect(at('data-cta="play"')).toBeGreaterThan(-1);
+    expect(at('href="/signup"')).toBeGreaterThan(at('data-cta="play"'));
+    expect(at('href="/signup?mode=signin"')).toBeGreaterThan(at('href="/signup"'));
+    expect(at('data-cta="try"')).toBeGreaterThan(at('href="/signup?mode=signin"'));
+    expect(textOf(html)).toContain(HERO.tryWhy);
+    // the reason is the real one (docs/01 §3 표, free-play.ts): no account, browser recognition only, one a day
+    expect(HERO.tryWhy).toMatch(/가입 없이/);
+    expect(HERO.tryWhy).toMatch(/브라우저 음성 인식/);
+    expect(HERO.tryWhy).toMatch(/하루 한 번/);
+    expect(page).not.toContain('class="s-tryband');
+    // the header names the sign-in door, not the try
+    expect(page).not.toMatch(/class="s-btn"[^>]*href="\/try"|href="\/try"[^>]*class="s-btn"/);
+  });
+
+  it('shows at least four real-play clips with sound controls, one line each and a working try link', () => {
+    const html = render('/about');
+    const shown = PLAY_GALLERY_ORDER.filter((k) => html.includes(`data-testid="play-clip-${k}"`));
+    expect(shown.length).toBeGreaterThanOrEqual(4);
+    expect(shown[0]).toBe('cafe-grow');
+    for (const k of shown) {
+      const c = PLAY_CLIPS[k as keyof typeof PLAY_CLIPS];
+      const g = PLAY_GALLERY.clips[k]!;
+      expect(html).toContain(`src="${c.src}"`);
+      expect(html).toContain(`poster="${c.poster}"`);
+      expect(textOf(html)).toContain(g.line);
+      expect(html).toContain(`data-cta="clip-${k}"`);
+      expect(['/try', '/world/', '/adventure/']).toContain(g.to);
+    }
+    // sound on: controls, never muted or auto-playing; nothing but the poster loads first
+    const gallery = html.slice(html.indexOf('data-testid="play-gallery"'));
+    const videos = gallery.match(/<video[^>]*>/g) ?? [];
+    expect(videos.length).toBe(shown.length);
+    for (const v of videos) {
+      expect(v).toContain('controls');
+      expect(v).toContain('preload="none"');
+      expect(v).not.toMatch(/\smuted|autoplay/i);
+    }
+    expect(textOf(html)).toContain(PLAY_GALLERY.voiceTag);
+  });
+
+  it('ships each clip 15–30 s with a measured sound track, inside the 100 KB/s budget', () => {
+    const pub = join(__dirname, '../../public');
+    const keys = Object.keys(PLAY_CLIPS);
+    expect(keys.length).toBeGreaterThanOrEqual(4);
+    for (const c of Object.values(PLAY_CLIPS)) {
+      expect(existsSync(join(pub, c.poster)), c.poster).toBe(true);
+      expect(c.seconds).toBeGreaterThanOrEqual(15);
+      expect(c.seconds).toBeLessThanOrEqual(30);
+      const bytes = readFileSync(join(pub, c.src)).length;
+      expect(bytes, c.src).toBeLessThanOrEqual(c.seconds * 100 * 1024 * 1.05);
+      // the tool measured a real track (not silence)
+      expect(c.sound.meanDb, c.src).not.toBeNull();
+      expect(c.sound.meanDb as number).toBeGreaterThan(-45);
+    }
+    const named = new Set<string>(Object.values(PLAY_CLIPS).flatMap((c) => [c.src, c.poster]));
+    for (const f of readdirSync(join(pub, 'media', 'play'))) expect(named.has(`/media/play/${f}`), f).toBe(true);
   });
 });
 
@@ -288,6 +354,16 @@ describe('W06 /try in the 3D town (docs/19 createWorld)', () => {
     for (const ph of ['greet', 'choose', 'receive', 'drink', 'save', 'end'] as const) {
       expect(worldCueFor(ph, TRY.goals, t)).toMatchObject({ paused: true, scene: 'honey_cafe' });
     }
+  });
+
+  it('R329: once the town is ready, its loading card is removed so it cannot linger over play', () => {
+    let removed = false;
+    const fakeRoot = { querySelector: (sel: string) => (sel === '.lw-load' ? { remove: () => (removed = true) } : null) };
+    hideHudLoading(fakeRoot as never);
+    expect(removed).toBe(true);
+    // a missing root, or a root whose lookup throws, must not break the stage
+    hideHudLoading(null);
+    hideHudLoading({ querySelector: () => { throw new Error('blocked'); } } as never);
   });
 
   it('renders the 2D stage on the server, so the page works before and without the town', () => {

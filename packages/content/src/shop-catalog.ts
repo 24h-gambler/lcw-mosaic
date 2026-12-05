@@ -159,6 +159,16 @@ export const SHOP_CATALOG: readonly ShopItemDef[] = [
   W('rain_boots', 'rain boots', 'yellow', '노란 장화', '🥾', 90, 'Feet_Socket', 'some'),
   W('cape_hero', 'cape', 'hero', '영웅 망토', '🦸', 250, 'Back_Socket'),
   W('wings_fairy', 'wings', 'sparkly', '반짝이 요정 날개', '🧚', 400, 'Back_Socket', 'some'),
+  // R3227 armour (docs/03 D9: head, body and feet pieces give 0..3 each; sim-core TUNING.combat.armour)
+  W('cap_leather', 'leather cap', 'brown', '가죽 모자', '🧢', 60, 'Head_Socket'),
+  W('helmet_iron', 'iron helmet', 'strong', '철 투구', '⛑️', 200, 'Head_Socket', 'an'),
+  W('helmet_diamond', 'diamond helmet', 'sparkly', '다이아 투구', '👑', 600, 'Head_Socket'),
+  W('vest_leather', 'leather vest', 'brown', '가죽 조끼', '🦺', 80, 'Body_Socket'),
+  W('armor_iron', 'iron armor', 'strong', '철 갑옷', '🛡️', 400, 'Body_Socket', 'an'),
+  W('armor_diamond', 'diamond armor', 'sparkly', '다이아 갑옷', '💠', 1200, 'Body_Socket'),
+  W('boots_leather', 'leather boots', 'brown', '가죽 장화', '🥾', 60, 'Feet_Socket', 'some'),
+  W('boots_iron', 'iron boots', 'strong', '철 장화', '👢', 200, 'Feet_Socket', 'some'),
+  W('boots_diamond', 'diamond boots', 'sparkly', '다이아 장화', '💎', 600, 'Feet_Socket', 'some'),
   // tools
   T('fishing_rod', 'fishing rod', 'long', '긴 낚싯대', '🎣', 120),
   T('shovel', 'shovel', 'small', '작은 삽', '🪏', 80),
@@ -171,6 +181,17 @@ export const SHOP_CATALOG: readonly ShopItemDef[] = [
   T('iron_pickaxe', 'iron pickaxe', 'strong', '튼튼한 철 곡괭이', '⚒️', 300),
   T('drill', 'drill', 'powerful', '힘센 드릴', '🔩', 350),
   T('sword', 'sword', 'shiny', '반짝이는 칼', '🗡️', 150),
+  // R3227 (Dan 12-05 "무기나 아이템을 받고"): the weapons of docs/03 D9 (sim-core TUNING.combat.weapons) and what they
+  // shoot. Prices: the iron sword sits at the iron pickaxe's 300, wood below it, diamond near the drill; a bow a little
+  // under the iron sword, the slingshot half of it, the staff above the bow (its voice skills hit x1.5 harder).
+  T('wood_sword', 'wooden sword', 'wooden', '나무 검', '🗡️', 90),
+  T('iron_sword', 'iron sword', 'strong', '철 검', '⚔️', 300, 'an'),
+  T('diamond_sword', 'diamond sword', 'sparkly', '다이아 검', '💎', 900),
+  T('bow', 'bow', 'long', '활', '🏹', 220),
+  T('slingshot', 'slingshot', 'little', '새총', '🪃', 110),
+  T('wand', 'magic wand', 'magic', '마법 지팡이', '🪄', 450),
+  T('arrows', 'arrows', 'sharp', '화살 20개', '➶', 40, 'some'),
+  T('pebbles', 'pebbles', 'round', '새총 돌멩이 30개', '⚪', 15, 'some'),
   T('watering_can', 'watering can', 'green', '초록 물뿌리개', '🚿', 60),
   T('magnifier', 'magnifying glass', 'big', '큰 돋보기', '🔍', 70),
   T('flashlight', 'flashlight', 'bright', '밝은 손전등', '🔦', 90),

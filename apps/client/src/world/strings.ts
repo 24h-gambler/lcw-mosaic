@@ -512,6 +512,12 @@ const ITEM_NAMES_KO_SRC: Record<string, string> = {
   shell: '조개껍데기',
   marble: '구슬',
   helmet: '헬멧',
+  wood_sword: '나무 검',
+  iron_sword: '철 검',
+  diamond_sword: '다이아 검',
+  bow: '활',
+  slingshot: '새총',
+  wand: '마법 지팡이',
   gift: '선물'
 };
 const ITEM_NAMES_KO_EN: Record<string, string> = {
@@ -547,6 +553,12 @@ const ITEM_NAMES_KO_EN: Record<string, string> = {
   shell: 'a shell',
   marble: 'a marble',
   helmet: 'a helmet',
+  wood_sword: 'a wooden sword',
+  iron_sword: 'an iron sword',
+  diamond_sword: 'a diamond sword',
+  bow: 'a bow',
+  slingshot: 'a slingshot',
+  wand: 'a magic wand',
   gift: 'a gift'
 };
 export const ITEM_NAMES_KO = biTable(ITEM_NAMES_KO_EN, ITEM_NAMES_KO_SRC);

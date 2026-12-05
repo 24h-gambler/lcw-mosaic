@@ -10,3 +10,4 @@ export * from './town-guard.js';
 export * from './plot.js';
 export * from './craft.js';
 export * from './room.js';
+export * from './combat.js';

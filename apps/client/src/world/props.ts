@@ -93,7 +93,16 @@ export function makeItemModel(key: string): THREE.Group {
     pieces.push(vox(4, 3, 4, col, 0, 0, 2), vox(1, 1.5, 1, 0x3dbe6b, 0, 2.2, 2));
   } else if (/sword/.test(key)) {
     // R2904①: a blade with a cross guard on a short grip
-    pieces.push(vox(1, 3, 1, 0x9a6a3a, 0, -2, 2), vox(4, 0.9, 1, 0xffc53d, 0, 0, 2), vox(1.2, 8, 0.6, 0xe8edf2, 0, 4.6, 2));
+    // R3227: the blade shows the metal (wood / iron / diamond, docs/03 D9)
+    const blade = /diamond/.test(key) ? 0x6fe0ff : /iron/.test(key) ? 0xd5dde6 : /wood/.test(key) ? 0xc98a4a : 0xe8edf2;
+    pieces.push(vox(1, 3, 1, 0x9a6a3a, 0, -2, 2), vox(4, 0.9, 1, 0xffc53d, 0, 0, 2), vox(1.2, 8, 0.6, blade, 0, 4.6, 2));
+  } else if (/^bow$/.test(key)) {
+    // R3227: a bent wooden stave with a string
+    pieces.push(vox(1, 3, 1, 0x9a6a3a, 0, -2.2, 2), vox(1, 3, 1, 0x9a6a3a, 0, 2.2, 2), vox(1, 3, 1, 0x9a6a3a, 0.8, 0, 2), vox(0.3, 8, 0.3, 0xf3f0e8, -1, 0, 2));
+  } else if (/slingshot/.test(key)) {
+    pieces.push(vox(1, 5, 1, 0x9a6a3a, 0, -1, 2), vox(1, 3, 1, 0x9a6a3a, -1.4, 3, 2), vox(1, 3, 1, 0x9a6a3a, 1.4, 3, 2), vox(3.4, 0.4, 0.4, 0xc0392b, 0, 3.8, 2));
+  } else if (/wand/.test(key)) {
+    pieces.push(vox(0.9, 9, 0.9, 0x6b4a8f, 0, 0.5, 2), vox(2.4, 2.4, 2.4, 0xffd36e, 0, 6, 2));
   } else if (/drill/.test(key)) {
     // R2904①: a body with a grip below and a pointed bit in front
     pieces.push(vox(3, 3, 5, 0xffb347, 0, 2, 2), vox(1.4, 4, 1.4, 0x3a3f47, 0, -1.4, 2), vox(1, 1, 3.4, 0xd5dde6, 0, 2, 5.6));

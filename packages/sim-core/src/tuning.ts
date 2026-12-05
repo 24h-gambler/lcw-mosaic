@@ -216,31 +216,82 @@ export const TUNING = {
   },
   combat: {
     playerMaxHp: 20,
+    /** docs/03 D9 weapon table: damage per hit (bare hand 1, swords 3/5/7, bow and slingshot 4, staff 2) */
     weapons: {
       hand: 1,
       wood_sword: 3,
       iron_sword: 5,
       diamond_sword: 7,
       bow: 4,
+      slingshot: 4,
       wand: 2
     } as Record<string, number>,
+    /** R3227: how a weapon swings: reach (m, melee), seconds between swings, ranged = shoots `ammo` (one shot costs one) */
+    weaponKit: {
+      hand: { reachM: 2.6, cooldownSec: 0.45, ranged: false },
+      wood_sword: { reachM: 3.1, cooldownSec: 0.5, ranged: false },
+      iron_sword: { reachM: 3.2, cooldownSec: 0.5, ranged: false },
+      diamond_sword: { reachM: 3.3, cooldownSec: 0.5, ranged: false },
+      bow: { reachM: 22, cooldownSec: 0.9, ranged: true, ammo: 'arrow' },
+      slingshot: { reachM: 16, cooldownSec: 0.7, ranged: true, ammo: 'pebble' },
+      wand: { reachM: 3.2, cooldownSec: 0.6, ranged: false }
+    } as Record<string, { reachM: number; cooldownSec: number; ranged: boolean; ammo?: string }>,
+    /** shop item keys that are a weapon (the old 'sword' of the shop is the wooden one) */
+    weaponAlias: { sword: 'wood_sword' } as Record<string, string>,
+    /** a shot flies this fast (m/s) and lives this long (s) */
+    projectileSpeed: 26,
+    projectileLifeSec: 1.4,
+    /**
+     * docs/03 D9 enemy table. `band` = TUNING.verticalBands id; `where`: surface (open sky), cave (a cave cell of the
+     * mine band: swarms), desert / snow (under that biome's ground), deep (the deep core), air (open air of the band).
+     * damage is health points of the child's 20 (one heart = 2). dropCoins is what the server pays for a kill.
+     */
     enemies: {
-      slime: { hp: 8, damage: 2, dropCoins: 5, band: 'surface' },
-      bat: { hp: 6, damage: 1, dropCoins: 8, band: 'mine' },
-      scorpion: { hp: 16, damage: 3, dropCoins: 18, band: 'mine' },
-      ice_golem: { hp: 40, damage: 4, dropCoins: 45, band: 'mine' },
-      lava_spirit: { hp: 60, damage: 5, dropCoins: 80, band: 'deep_core' },
-      cloud_jellyfish: { hp: 20, damage: 3, dropCoins: 30, band: 'sky_island' },
-      broken_drone: { hp: 30, damage: 4, dropCoins: 55, band: 'space_station' },
-      void_fragment: { hp: 80, damage: 6, dropCoins: 150, band: 'deep_space' }
-    } as Record<string, { hp: number; damage: number; dropCoins: number; band: string }>,
+      slime: { hp: 8, damage: 2, dropCoins: 5, band: 'surface', where: 'surface', night: true, group: 1, speed: 2.2, aggroM: 12, attackCdSec: 1.2, drop: 'jelly', flies: false },
+      bat: { hp: 6, damage: 1, dropCoins: 8, band: 'mine', where: 'cave', night: false, group: 3, speed: 3.4, aggroM: 14, attackCdSec: 1.0, drop: 'bat_wing', flies: true },
+      scorpion: { hp: 16, damage: 3, dropCoins: 18, band: 'mine', where: 'desert', night: false, group: 1, speed: 2.6, aggroM: 12, attackCdSec: 1.2, drop: 'stinger', flies: false },
+      ice_golem: { hp: 40, damage: 4, dropCoins: 45, band: 'mine', where: 'snow', night: false, group: 1, speed: 1.6, aggroM: 10, attackCdSec: 1.6, drop: 'ice_core', flies: false },
+      lava_spirit: { hp: 60, damage: 5, dropCoins: 80, band: 'deep_core', where: 'deep', night: false, group: 1, speed: 2.8, aggroM: 14, attackCdSec: 1.4, drop: 'ember_crystal', flies: true },
+      cloud_jellyfish: { hp: 20, damage: 3, dropCoins: 30, band: 'sky_island', where: 'air', night: false, group: 1, speed: 2.0, aggroM: 14, attackCdSec: 1.4, drop: 'cloud_thread', flies: true },
+      broken_drone: { hp: 30, damage: 4, dropCoins: 55, band: 'space_station', where: 'air', night: false, group: 1, speed: 3.0, aggroM: 16, attackCdSec: 1.3, drop: 'circuit', flies: true },
+      void_fragment: { hp: 80, damage: 6, dropCoins: 150, band: 'deep_space', where: 'air', night: false, group: 1, speed: 2.4, aggroM: 18, attackCdSec: 1.5, drop: 'shard_piece', flies: true }
+    } as Record<
+      string,
+      { hp: number; damage: number; dropCoins: number; band: string; where: 'surface' | 'cave' | 'desert' | 'snow' | 'deep' | 'air'; night: boolean; group: number; speed: number; aggroM: number; attackCdSec: number; drop: string; flies: boolean }
+    >,
+    /** R3227 spawning: one roll every spawnBucketSec around the child (seed + bucket, never a clock or Math.random) */
+    spawn: { bucketSec: 12, tries: 3, minM: 12, maxM: 26, chance: 0.55, maxNear: 5, despawnM: 48, chunkRollSalt: 91 },
+    /** the child's guard (right click) takes this share off a hit (min 1 health point stays) */
+    guardShare: 0.5,
+    /** how long after a hit the next hit on the child cannot land (ms): a swarm does not melt a child in one frame */
+    hurtGapMs: 700,
+    /** how far a hit pushes the child (m/s) */
+    hitKnockback: 6,
+    /** armour by shop item key: head / body / feet pieces give 0..3 each (docs/03 D9) */
+    armour: {
+      cap_leather: { socket: 'Head_Socket', value: 1 },
+      helmet_iron: { socket: 'Head_Socket', value: 2 },
+      helmet_diamond: { socket: 'Head_Socket', value: 3 },
+      vest_leather: { socket: 'Body_Socket', value: 1 },
+      armor_iron: { socket: 'Body_Socket', value: 2 },
+      armor_diamond: { socket: 'Body_Socket', value: 3 },
+      boots_leather: { socket: 'Feet_Socket', value: 1 },
+      boots_iron: { socket: 'Feet_Socket', value: 2 },
+      boots_diamond: { socket: 'Feet_Socket', value: 3 }
+    } as Record<string, { socket: 'Head_Socket' | 'Body_Socket' | 'Feet_Socket'; value: number }>,
+    /** docs/03 D9 voice skills: the 12 verbs, strength by how much is said, one cooldown */
+    voiceSkillVerbs: ['freeze', 'burn', 'push', 'pull', 'heal', 'shield', 'jump', 'light', 'call', 'break', 'slow', 'hide'] as readonly string[],
     voiceSkillMultiplier: { word: 1.0, phrase: 1.5, sentence: 2.5 } as const,
     voiceSkillCooldownSec: 8,
     wandSkillBonus: 1.5,
+    /** base numbers of each verb at x1.0 (seconds, metres, health points); the grade multiplies them */
+    voiceSkill: { reachM: 9, freezeSec: 2.5, burnDamage: 3, pushMps: 7, pullM: 5, healPct: 15, shieldSec: 5, jumpSec: 6, lightSec: 20, callCount: 1, breakRadius: 1, slowSec: 4, hideSec: 5 },
     hospitalFeePct: 0.05,
     hospitalFeeMax: 100,
     dizzyDurationSec: 30,
-    dizzySpeedMult: 0.7
+    dizzySpeedMult: 0.7,
+    /** server caps per child (apps/edge/src/combat.ts): coins from kills a KST day, kills a minute, hospital rests a minute */
+    serverCaps: { dailyCoins: 400, killsPerMin: 20, knockoutsPerMin: 3, killBatchMax: 1 }
   },
   trade: {
     feeRateByStars: { 1: 0.1, 2: 0.05, 3: 0 } as Record<1 | 2 | 3, number>

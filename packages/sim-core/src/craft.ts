@@ -33,6 +33,11 @@ export const CRAFT_RECIPES: readonly CraftRecipe[] = [
   { key: 'axe', takes: [[BK.oakPlank, 3], [BK.log, 1]], gives: { kind: 'item', item: 'axe' }, say: 'I make an axe.', ko: '판자 3 + 통나무 1 → 도끼' },
   { key: 'shovel', takes: [[BK.oakPlank, 1], [BK.log, 2]], gives: { kind: 'item', item: 'shovel' }, say: 'I make a shovel.', ko: '판자 1 + 통나무 2 → 삽' },
   { key: 'sword', takes: [[BK.ironOre, 2], [BK.log, 1]], gives: { kind: 'item', item: 'sword' }, say: 'I make a sword with iron.', ko: '철 2 + 통나무 1 → 칼' },
+  // R3227 the swords and the bow of docs/03 D9 ("제작소에서 주문"), from what the open land gives
+  { key: 'wood_sword', takes: [[BK.oakPlank, 2], [BK.log, 1]], gives: { kind: 'item', item: 'wood_sword' }, say: 'I make a wooden sword.', ko: '판자 2 + 통나무 1 → 나무 검' },
+  { key: 'iron_sword', takes: [[BK.ironOre, 3], [BK.log, 1]], gives: { kind: 'item', item: 'iron_sword' }, say: 'I make an iron sword.', ko: '철 3 + 통나무 1 → 철 검' },
+  { key: 'diamond_sword', takes: [[BK.diamondOre, 2], [BK.ironOre, 1], [BK.log, 1]], gives: { kind: 'item', item: 'diamond_sword' }, say: 'I make a diamond sword.', ko: '다이아몬드 2 + 철 1 + 통나무 1 → 다이아 검' },
+  { key: 'bow', takes: [[BK.oakPlank, 3], [BK.woolWhite, 1]], gives: { kind: 'item', item: 'bow' }, say: 'I make a bow with wool string.', ko: '판자 3 + 흰 양털 1 → 활' },
   { key: 'iron_pickaxe', takes: [[BK.ironOre, 3], [BK.log, 2]], gives: { kind: 'item', item: 'iron_pickaxe' }, say: 'I make an iron pickaxe.', ko: '철 3 + 통나무 2 → 철 곡괭이 (금·루비)' },
   { key: 'drill', takes: [[BK.ironOre, 4], [BK.goldOre, 2], [BK.rubyOre, 1]], gives: { kind: 'item', item: 'drill' }, say: 'I make a drill with gold and ruby.', ko: '철 4 + 금 2 + 루비 1 → 드릴 (다이아몬드)' }
 ];

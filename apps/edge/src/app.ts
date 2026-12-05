@@ -47,6 +47,7 @@ import { plotStoreFor, worldTag } from './plot.js';
 import { creditSoloEarn, mountShopRoutes, ownedCounts } from './shop.js';
 import { mountExploreRoutes } from './explore.js';
 import { mountTalkRoutes, type TalkDeps } from './talk.js';
+import { mountCombatRoutes } from './combat.js';
 import { OPS_PER_REQUEST_MAX, mineTierOf } from '@lcw/sim-core';
 
 export interface EdgeRuntimeDeps {
@@ -1067,6 +1068,8 @@ export function createEdgeApp(deps: EdgeRuntimeDeps): Hono {
   mountShopRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs, priceIndex: deps.priceIndex });
   // R2904① loot chests, the workbench and selling dug ore (explore.ts)
   mountExploreRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs });
+  // R3227 what the world's enemies pay and the hospital takes (combat.ts)
+  mountCombatRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs });
 
   app.get('/v1/reports/:token', (c) => {
     const report = deps.db.openSharedReport(c.req.param('token'), deps.nowMs());

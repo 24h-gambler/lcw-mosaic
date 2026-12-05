@@ -263,6 +263,21 @@ export function minKillGapMs(kind: string): number {
   return Math.ceil(hp / c.bestHit) * c.swingMs;
 }
 
+/** The band that must have been reached before this one (null: open to a child who stands in it), or undefined for an unknown band. */
+export function bandPrereq(band: string): string | null | undefined {
+  return TUNING.combat.serverCaps.bandPrereq[band];
+}
+
+/** The soonest (ms) a child can have gone from one band stop's height to another's, by the elevator or any other way. */
+export function bandTravelMs(fromY: number, toY: number): number {
+  return Math.ceil((Math.abs(toY - fromY) / TUNING.combat.serverCaps.travelMps) * 1000);
+}
+
+/** How many kills of one kind may land inside its `minKillGapMs` window (a swarm falls together: bats come three at a time). */
+export function killsPerGap(kind: string): number {
+  return Math.max(1, TUNING.combat.enemies[kind]?.group ?? 1);
+}
+
 /** Is `y` inside the vertical band `band` (TUNING.verticalBands)? */
 export function yInBand(band: string, y: number): boolean {
   const b = TUNING.verticalBands.find((x) => x.id === band);

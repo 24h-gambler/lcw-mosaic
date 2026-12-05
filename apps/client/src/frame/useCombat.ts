@@ -9,30 +9,40 @@ import { TUNING } from '@lcw/sim-core';
 import type { WorldHandle } from '../world/api.js';
 import { ENEMY_NAMES, WORLD_STRINGS as W } from '../world/strings.js';
 import { combatBand, combatKill, combatKnockout, newRequestId } from './shop-api.js';
+import { claimKill, ensureBand, type ClaimApi } from './combat-claims.js';
 import type { FrameAuth } from './menu/types.js';
 
 export function useCombat(world: WorldHandle | null, auth: FrameAuth): { defeat: () => void } {
   const authRef = useRef(auth);
   authRef.current = auth;
+  // what the child's own world told: the height it first stood at in each band (the server wants it with the claim)
+  const known = useRef(new Map<string, number>());
+  const api = useRef<ClaimApi>({
+    kill: (enemy, rid) => combatKill(authRef.current, enemy, rid),
+    band: (band, y) => combatBand(authRef.current, band, y)
+  });
+  const env = useRef({ sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, ms)), known: known.current });
   useEffect(() => {
     if (!world?.onEnemyDown) return;
     return world.onEnemyDown((kind) => {
       const e = TUNING.combat.enemies[kind];
       const drop = ENEMY_NAMES[e?.drop ?? ''] ?? '';
-      void combatKill(authRef.current, kind, newRequestId()).then((r) => {
-        if (r.ok) {
-          world.setCoins?.(r.data.coins_total);
-          world.notice?.(W.enemyDown(drop, r.data.paid));
+      // the request id stays the same through every resend: a kill that did land is never paid twice
+      void claimKill(api.current, env.current, kind, newRequestId()).then((r) => {
+        if (r) {
+          world.setCoins?.(r.coins_total);
+          world.notice?.(W.enemyDown(drop, r.paid));
         } else world.notice?.(W.enemyDown(drop, 0));
       });
     });
   }, [world]);
-  // R3227: the first time the child stands in a band (the elevator's stops, a shaft, a tower) the server learns it:
-  // that band's enemies pay from then on (edge combat.ts band_not_reached)
+  // the first time the child stands in a band (the elevator's stops, a shaft, a tower) the server learns it, and again
+  // when that did not get through
   useEffect(() => {
     if (!world?.onBandEnter) return;
     return world.onBandEnter((band, y) => {
-      void combatBand(authRef.current, band, y);
+      known.current.set(band, y);
+      void ensureBand(api.current, env.current, band);
     });
   }, [world]);
   const defeat = useCallback(() => {

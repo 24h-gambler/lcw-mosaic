@@ -4,7 +4,7 @@
  * 5% of the coins (at most 100) once per request id; a made-up enemy pays nothing; the coins are the ledger's.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { minKillGapMs, TUNING } from '@lcw/sim-core';
+import { bandTravelMs, minKillGapMs, TUNING } from '@lcw/sim-core';
 import { PlatformDO, type LcwEnv } from '../platform.js';
 import { fakeDurableStorage } from './fake-do.js';
 
@@ -38,6 +38,18 @@ let clock = Date.now();
 const tick = (ms: number) => vi.setSystemTime((clock += ms));
 vi.useFakeTimers({ toFake: ['Date'], now: clock });
 afterEach(() => tick(120_000));
+/** The way up the elevator, band by band, each told after the climb between them could have taken (the server's own record). */
+const UP = [['sky_island', 130], ['space_station', 420], ['deep_space', 650]] as const;
+async function climb(p: PlatformDO, dev: Record<string, string>, upTo: string): Promise<void> {
+  let prevY = 0;
+  for (const [band, y] of UP) {
+    tick(bandTravelMs(prevY, y) + 100);
+    const r = await call(p, 'POST', '/v1/combat/band', { band, y }, dev);
+    expect(r.status, `${band} ${JSON.stringify(r.body)}`).toBe(201);
+    prevY = y;
+    if (band === upTo) return;
+  }
+}
 const coins = async (p: PlatformDO, dev: Record<string, string>) => (await call(p, 'GET', '/v1/shop', undefined, dev)).body.coins_total as number;
 
 describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 60_000 }, () => {
@@ -89,7 +101,7 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
   it('a kill sooner after the last than its hits take is refused (a void fragment needs 12 swings of the best sword)', async () => {
     const p = platform();
     const dev = await child(p, 'kid-gap', 'fam-gap');
-    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 700 }, dev)).status).toBe(201);
+    await climb(p, dev, 'deep_space');
     expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-gap-0001' }, dev)).body.paid).toBe(150);
     tick(1_000);
     expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-gap-0002' }, dev)).status).toBe(429);
@@ -109,7 +121,20 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
     // a claim at the wrong height is refused, an unknown band too
     expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 5 }, dev)).status).toBe(409);
     expect((await call(p, 'POST', '/v1/combat/band', { band: 'moon', y: 5 }, dev)).status).toBe(409);
-    // the first claim opens it, a second says so
+    // the height alone does not open the void: the bands before it have to be on the server's record
+    const jump = await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 650 }, dev);
+    expect(jump.status).toBe(409);
+    expect(jump.body).toMatchObject({ error: 'band_needs', needs: 'space_station' });
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'space_station', y: 420 }, dev)).body).toMatchObject({ error: 'band_needs', needs: 'sky_island' });
+    // the way up: each band after the climb between them could have taken, and not sooner
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'sky_island', y: 130 }, dev)).body).toMatchObject({ ok: true, first: true });
+    const early = await call(p, 'POST', '/v1/combat/band', { band: 'space_station', y: 420 }, dev);
+    expect(early.status).toBe(429);
+    expect(early.body).toMatchObject({ error: 'too_soon' });
+    expect(early.body.retry_ms).toBeGreaterThan(30_000); // 290 m at 8 m/s
+    tick(bandTravelMs(130, 420) + 50);
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'space_station', y: 420 }, dev)).body).toMatchObject({ ok: true, first: true });
+    tick(bandTravelMs(420, 650) + 50);
     expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 650 }, dev)).body).toMatchObject({ ok: true, first: true });
     expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 650 }, dev)).body).toMatchObject({ ok: true, first: false });
     // a lower band stays closed: the mine and the surface are other bands
@@ -120,7 +145,7 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
   it('one kind pays only perKindDaily kills a day, then nothing, and a new day starts again', async () => {
     const p = platform();
     const dev = await child(p, 'kid-kind', 'fam-kind');
-    await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 700 }, dev);
+    await climb(p, dev, 'deep_space');
     const gap = minKillGapMs('void_fragment') + 100;
     const paid: number[] = [];
     for (let i = 0; i < 5; i++) {
@@ -136,7 +161,10 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
   it('the day cap stops the coins across kinds (what each kind may pay adds to more than the cap)', async () => {
     const p = platform();
     const dev = await child(p, 'kid-cap', 'fam-cap');
-    for (const [band, y] of [['deep_core', -200], ['space_station', 400], ['sky_island', 150]] as const) await call(p, 'POST', '/v1/combat/band', { band, y }, dev);
+    await call(p, 'POST', '/v1/combat/band', { band: 'mine', y: -60 }, dev);
+    tick(bandTravelMs(-60, -200) + 100);
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_core', y: -200 }, dev)).status).toBe(201);
+    await climb(p, dev, 'space_station');
     let total = 0;
     let i = 0;
     for (const kind of ['lava_spirit', 'lava_spirit', 'lava_spirit', 'lava_spirit', 'broken_drone', 'broken_drone', 'broken_drone']) {
@@ -176,5 +204,31 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
     const r = await call(p, 'POST', '/v1/shop/buy', { item_key: 'wood_sword', request_id: 'req-buy-001' }, dev);
     expect(r.status).toBe(201);
     expect((await call(p, 'GET', '/v1/shop', undefined, dev)).body.owned.wood_sword).toBe(1);
+  });
+});
+
+describe('R3227 review: a swarm falls together, other kinds are not held back, the deep core follows the mine', () => {
+  it('three bats may fall inside one gap, the fourth waits; a slime right after a bat is not held back', async () => {
+    const p = platform();
+    const dev = await child(p, 'kid-swarm', 'fam-swarm');
+    await call(p, 'POST', '/v1/combat/band', { band: 'mine', y: -60 }, dev);
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) codes.push((await call(p, 'POST', '/v1/combat/kill', { enemy: 'bat', request_id: `req-bat-${String(i).padStart(4, '0')}` }, dev)).status);
+    expect(codes).toEqual([201, 201, 201, 429]);
+    // another kind is judged on its own kills
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'slime', request_id: 'req-slime-s01' }, dev)).status).toBe(201);
+    // after the gap the fourth bat lands
+    tick(minKillGapMs('bat') + 50);
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'bat', request_id: 'req-bat-0003' }, dev)).status).toBe(201);
+  });
+
+  it('the deep core opens after the mine, and not sooner than the way down takes', async () => {
+    const p = platform();
+    const dev = await child(p, 'kid-deep', 'fam-deep');
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_core', y: -200 }, dev)).body).toMatchObject({ error: 'band_needs', needs: 'mine' });
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'mine', y: -40 }, dev)).status).toBe(201);
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_core', y: -200 }, dev)).status).toBe(429);
+    tick(bandTravelMs(-40, -200) + 50);
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_core', y: -200 }, dev)).status).toBe(201);
   });
 });

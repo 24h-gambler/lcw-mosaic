@@ -16,7 +16,7 @@
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { kstDayStart } from '@lcw/content';
-import { enemyBand, enemyDrop, hospitalFee, isEnemyKind, killPay, minKillGapMs, TUNING, yInBand } from '@lcw/sim-core';
+import { bandPrereq, bandTravelMs, enemyBand, enemyDrop, hospitalFee, isEnemyKind, killPay, killsPerGap, minKillGapMs, TUNING, yInBand } from '@lcw/sim-core';
 import type { ShopDeps } from './shop.js';
 
 const Who = { player_id: z.string().min(1).max(64), world_id: z.string().min(1).max(96) };
@@ -49,8 +49,9 @@ export function mountCombatRoutes(app: Hono, deps: ShopDeps): void {
     if (Number(kindToday?.n ?? 0) >= (TUNING.combat.serverCaps.perKindDaily[enemy] ?? 0)) {
       return c.json({ ok: true, enemy, paid: 0, capped: true, cap_kind: TUNING.combat.serverCaps.perKindDaily[enemy] ?? 0, drop: enemyDrop(enemy)?.item ?? null, coins_total: world.getPlayerBalance(playerId) });
     }
-    const last = world.sql.get<{ at: number }>("select max(at) as at from ledger where player = ? and reason like 'combat:%'", [playerId]);
-    if (last?.at && now - Number(last.at) < minKillGapMs(enemy)) return c.json({ error: 'too_fast' }, 429);
+    // a kind's kills come no faster than its hits take, a swarm (bats: three) falls together; other kinds do not hold it back
+    const inGap = world.sql.get<{ n: number }>('select count(*) as n from ledger where player = ? and reason = ? and at > ?', [playerId, `combat:${enemy}`, now - minKillGapMs(enemy)]);
+    if (Number(inGap?.n ?? 0) >= killsPerGap(enemy)) return c.json({ error: 'too_fast', retry_ms: minKillGapMs(enemy) }, 429);
     const recent = world.sql.get<{ n: number }>("select count(*) as n from ledger where player = ? and reason like 'combat:%' and at >= ?", [playerId, now - 60_000]);
     if (Number(recent?.n ?? 0) >= TUNING.combat.serverCaps.killsPerMin) return c.json({ error: 'too_fast' }, 429);
     const paidToday = world.sql.get<{ s: number | null }>("select sum(delta) as s from ledger where player = ? and reason like 'combat:%' and at >= ?", [playerId, kstDayStart(now)]);
@@ -70,7 +71,20 @@ export function mountCombatRoutes(app: Hono, deps: ShopDeps): void {
     if (!yInBand(band, y)) return c.json({ error: 'not_in_band', band }, 409);
     const ref = `band:${band}`;
     if (world.sql.get('select 1 as x from ledger where player = ? and ref = ?', [playerId, ref])) return c.json({ ok: true, band, first: false });
-    world.appendLedger(playerId, 0, 'band', ref, deps.nowMs());
+    // R3227 review: the child's own height is not believed alone. A band opens after the band before it on the way (the
+    // server's own record, band:<id> with the height it was first told at) and no sooner than the climb between the two
+    // takes at the fastest speed a child can change height (travelMps): so the void's kills cannot be claimed by name.
+    const need = bandPrereq(band);
+    if (need === undefined) return c.json({ error: 'not_in_band', band }, 409);
+    const now = deps.nowMs();
+    if (need) {
+      const prev = world.sql.get<{ at: number; reason: string }>('select at, reason from ledger where player = ? and ref = ?', [playerId, `band:${need}`]);
+      if (!prev) return c.json({ error: 'band_needs', band, needs: need }, 409);
+      const prevY = Number(prev.reason.split(':')[1] ?? 0);
+      const wait = Number(prev.at) + bandTravelMs(prevY, y) - now;
+      if (wait > 0) return c.json({ error: 'too_soon', band, retry_ms: wait }, 429);
+    }
+    world.appendLedger(playerId, 0, `band:${Math.round(y)}`, ref, now);
     return c.json({ ok: true, band, first: true }, 201);
   });
 

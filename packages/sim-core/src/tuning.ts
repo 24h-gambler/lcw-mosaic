@@ -347,6 +347,49 @@ export const TUNING = {
     client: { flushUses: 30, flushMs: 30_000, noticeMs: 4000, noticeRepeatMs: 1500 },
     serverCaps: { usesPerRequest: 60, usesPerMin: 240 }
   },
+  /**
+   * R3227 arena (docs/03 D9 "아레나", docs/08 G13): 3-minute rounds of three rules in a room's arena field, run by the
+   * room Durable Object (sim-core arena.ts). Hits between players count pvpDamageScale (D9 PvP 50%); a fall in the
+   * arena costs nothing (no gauge, no hospital fee). Trophies are the server's (apps/edge/src/arena.ts).
+   */
+  arena: {
+    /** docs/03 D9: one round lasts 3 minutes */
+    roundSec: 180,
+    /** everyone in the lobby pressed ready: the round starts this many seconds later (teams are shown meanwhile) */
+    countdownSec: 5,
+    /** the result stays on screen this long, then the lobby opens again */
+    resultSec: 10,
+    /** a round needs at least this many people in the lobby, all ready */
+    minPlayers: 2,
+    /** docs/03 D9 PvP: a hit between two players does half damage */
+    pvpDamageScale: 0.5,
+    /**
+     * Every arena swing is the same practice sword: the room cannot see a child's bag (AGENTS 4.7), and the same
+     * strength for everyone keeps a round fair. 3 (wood sword) × 0.5 = 1.5 health of 20.
+     */
+    swordWeapon: 'wood_sword',
+    /** arena health (docs/03 D9: 10 hearts) */
+    maxHp: 20,
+    /** a voice skill's damage before its grade and pvpDamageScale: word 2, phrase 3, sentence 5 (round half up) */
+    skillDamage: 4,
+    /** a voice skill aimed at a player lands this far (m) past the skill's reach, between the two last poses */
+    skillSlackM: 1.5,
+    /** after a fall in the arena: back at the team's base, no hits for this long (ms) */
+    restShieldMs: 4000,
+    /**
+     * The field: open, flat town meadow east of the plaza and the brick cottage (x 172..199, z 164..179 has no block
+     * of the town above the grass, scanned with buildTown), so no town block changes. Base a (Sun) west, b (Sky) east.
+     */
+    field: { x: 186.5, z: 172.5, baseDx: 10, halfX: 13, halfZ: 7.5 },
+    /** the gate at the field's west edge, facing the town: E, a click or a tap within reachM opens the lobby (G13) */
+    gate: { x: 173.5, z: 172.5, reachM: 3.6 },
+    /** capture the flag: a flag is taken within pickM of its base, scored within captureM of one's own base */
+    flag: { pickM: 1.8, captureM: 2.6 },
+    /** trophy points each player of the winning team gets (docs/03 D9 "이긴 쪽은 트로피 점수") */
+    trophyWin: 3,
+    /** server caps per child (apps/edge/src/arena.ts): trophy points a KST day */
+    serverCaps: { dailyTrophies: 30 }
+  },
   trade: {
     feeRateByStars: { 1: 0.1, 2: 0.05, 3: 0 } as Record<1 | 2 | 3, number>
   },

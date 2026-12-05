@@ -16,6 +16,12 @@
  *                                                        on in the room, the target is a person (not a bot) within
  *                                                        hitReachM of the hitter's last pose, at most one per hitCooldownMs
  *                   {"t":"pvp","on":bool}                   the teacher turns play fighting on / off for the room
+ *                   {"t":"pvp","mode":"off"|"arena_only"|"on"}  R3227 docs/03 D9 PvP setting: the teacher, or in a family
+ *                                                        room a seated child (not a friend on a pass); never mid-round
+ *                   {"t":"ar","a":"lobby"|"leave"|"rule"|"ready","r"?,"on"?}  R3227 arena lobby (G13, arena.ts)
+ *                   {"t":"vs","to"?:id,"x":text}             R3227 a voice skill in an arena round: the room matches the
+ *                                                        words itself (the recogniser option, @lcw/converse) and judges
+ *                                                        grade, reach, cooldown and damage; the client's grade is not sent
  *                   {"t":"ping","c":<client ms>}            round trip through the room (load bots, latency read-out)
  *                   {"t":"b","w":tag,"c":[[x,y,z,id],...],"f":[[x,y,z,key,rot],...]}  R326: blocks (and furniture,
  *                                                        key '' = removed) the sender just changed in the world `w`
@@ -33,10 +39,26 @@
  *                                                        applies it only when `w` is the world it has open (a friend
  *                                                        on a guest pass and the host; siblings each have their own)
  *                   {"t":"h","from","to","d":[dx,dz]}        a hit (everyone draws it; the target takes it, d = push direction)
- *                   {"t":"pvp","on"}                        play fighting on / off (also in hello as "pvp")
+ *                   {"t":"pvp","on","mode"}                 play fighting on / off (also in hello as "pvp", "pvpMode")
+ *                   {"t":"h",…,"dmg","hp","fell"?}          an arena hit (dmg = arena health of 20, half damage; no gauge)
+ *                   {"t":"vs","from","to"?,"v","g","dmg"?,"hp"?,"fell"?}  an arena voice skill everyone draws
+ *                   {"t":"arena",…ArenaView}                the arena round (also in hello as "arena"; null = no arena here)
  *                   {"t":"full","cap"} then close 4003     the room is at capacity ("방이 가득 찼어요")
  */
 import { TUNING } from './tuning.js';
+import {
+  ARENA_ATTACK_VERBS,
+  ArenaCore,
+  arenaSkillDamage,
+  arenaSkillHeal,
+  arenaSkillReach,
+  arenaSwingDamage,
+  hitVerdict,
+  isArenaRule,
+  isPvpMode,
+  type PvpMode
+} from './arena.js';
+import type { VoiceSkill } from './combat.js';
 
 export type RoomRole = 'student' | 'player' | 'teacher' | 'bot';
 /**
@@ -181,16 +203,78 @@ export function parseBlockRelay(msg: { w?: unknown; c?: unknown; f?: unknown }, 
   return { w: msg.w, c, f };
 }
 
+export interface RoomCoreOptions {
+  /**
+   * R3227: this room has an arena (family, Duo and guest-pass rooms). A lesson room has none: lessons take no damage
+   * (docs/03 D9 "수업 중에는 피해 없음") and the teacher's switch stays the only setting there.
+   */
+  arena?: boolean;
+  /** R3227: the voice-skill matcher (@lcw/converse recognizeVoiceSkill, list matching, no model); without it no skill lands */
+  recognize?: (text: string) => VoiceSkill | null;
+}
+
 export class RoomCore {
   readonly members = new Map<string, RoomMember>();
   readonly counters: RoomCounters = { joins: 0, full: 0, msgsIn: 0, framesOut: 0, bytesOut: 0, dropped: 0, closedRate: 0 };
-  /** play fighting (R326 PvP): on unless the teacher turned it off; kept in each socket's attachment over hibernation */
-  pvp = true;
+  /**
+   * docs/03 D9 PvP setting (R3227). `on` by default in every room (R326, Dan 11-19 "서로 때릴 수 없음" turned the spec's
+   * default `off` on); the teacher's switch is on ↔ off; `arena_only` keeps hits inside arena rounds. Kept in each
+   * socket's attachment and the room's storage over hibernation.
+   */
+  pvpMode: PvpMode = 'on';
+  /** R3227 the arena round of this room (null = a lesson room) */
+  arena: ArenaCore | null;
+  /** frames for everyone that are not the answer to one message (the arena view after a change) */
+  private outbox: string[] = [];
+  private readonly recognize: ((text: string) => VoiceSkill | null) | null;
 
   constructor(
     readonly capacity: number = TUNING.multi.roomCapacity,
-    private readonly t = TUNING.multi
-  ) {}
+    private readonly t = TUNING.multi,
+    opts: RoomCoreOptions = {}
+  ) {
+    this.arena = opts.arena === false ? null : new ArenaCore();
+    this.recognize = opts.recognize ?? null;
+  }
+
+  /** play fighting anywhere (R326 wire `pvp`): true only for `on` */
+  get pvp(): boolean {
+    return this.pvpMode === 'on';
+  }
+  set pvp(on: boolean) {
+    this.pvpMode = on ? 'on' : 'off';
+  }
+
+  /** The arena view frame, or null in a room without an arena. */
+  arenaFrame(now: number): string | null {
+    return this.arena ? JSON.stringify({ t: 'arena', ...this.arena.view(now) }) : null;
+  }
+
+  /** Frames for everyone produced since the last call (send them after the answer to the message). */
+  takeOutbox(): string[] {
+    const out = this.outbox;
+    this.outbox = [];
+    return out;
+  }
+
+  /** Moves the arena clock (an alarm, or any message): a phase change goes out as a view. */
+  tick(now: number): void {
+    if (!this.arena) return;
+    this.arena.tick(now);
+    this.collectArena(now);
+  }
+
+  private collectArena(now: number): void {
+    if (!this.arena?.changed) return;
+    this.arena.changed = false;
+    this.outbox.push(this.arenaFrame(now)!);
+  }
+
+  /** Who may change the PvP setting: the teacher; in an arena room also a seated child (not a pass friend, not a bot). */
+  private canSetPvp(m: RoomMember): boolean {
+    if (m.role === 'teacher') return true;
+    return !!this.arena && (m.role === 'player' || m.role === 'student') && !m.key.startsWith('pass:');
+  }
 
   get size(): number {
     return this.members.size;
@@ -216,6 +300,12 @@ export class RoomCore {
       return { ok: false, frame: JSON.stringify({ t: 'full', cap: this.capacity }) };
     }
     if (old) this.members.delete(old.id);
+    // a refresh keeps the person's place in an arena round (team, health, score) under the new socket id
+    this.arena?.rebind(p.key, p.id);
+    if (this.arena?.changed) {
+      this.arena.changed = false;
+      this.outbox.push(this.arenaFrame(now)!);
+    }
     const m: RoomMember = {
       id: p.id,
       key: p.key,
@@ -235,7 +325,7 @@ export class RoomCore {
     const peers = [...this.members.values()].filter((o) => o.id !== m.id).map((o) => [o.id, o.name, o.role, ...o.pose.slice(0, 5), o.proto, o.pose[6], o.pose[7], o.pose[8], Math.min(Math.max(0, now - o.poseAt), 60_000)]);
     return {
       ok: true,
-      hello: JSON.stringify({ t: 'hello', you: m.id, cap: this.capacity, pvp: this.pvp, peers }),
+      hello: JSON.stringify({ t: 'hello', you: m.id, cap: this.capacity, pvp: this.pvp, pvpMode: this.pvpMode, arena: this.arena ? this.arena.view(now) : null, peers }),
       joinFrame: JSON.stringify({ t: 'join', id: m.id, name: m.name, role: m.role, v: m.proto }),
       replaces: old?.id ?? null
     };
@@ -247,11 +337,25 @@ export class RoomCore {
     this.members.set(m.id, { ...rest, proto: m.proto === 2 ? 2 : 1, poseAt: typeof at === 'number' && at <= now ? at : now, lastMsgAt: now, winStart: now, winCount: 0, invalid: 0, dirty: false });
   }
 
-  leave(id: string): string | null {
-    return this.members.delete(id) ? JSON.stringify({ t: 'leave', id }) : null;
+  leave(id: string, now = 0): string | null {
+    const m = this.members.get(id);
+    if (!m) return null;
+    this.members.delete(id);
+    // R3227: a person who left is away from the arena (a whole team away stops the round)
+    if (this.arena?.entrant(m.key)?.id === id) {
+      this.arena.leave(m.key, now);
+      this.collectArena(now);
+    }
+    return JSON.stringify({ t: 'leave', id });
   }
 
   receive(id: string, raw: string, now: number): RoomReceive {
+    const r = this.receiveOne(id, raw, now);
+    this.tick(now);
+    return r;
+  }
+
+  private receiveOne(id: string, raw: string, now: number): RoomReceive {
     const m = this.members.get(id);
     if (!m) return { kind: 'none' };
     this.counters.msgsIn++;
@@ -278,6 +382,8 @@ export class RoomCore {
       m.pose = pose;
       m.poseAt = now;
       m.dirty = true;
+      // R3227 capture the flag: the room takes and scores flags from where people stand (never from a client's claim)
+      if (this.arena?.pose(m.key, pose[0], pose[2], now)) this.collectArena(now);
       return { kind: 'dirty' };
     }
     if (msg.t === 'ping') {
@@ -293,7 +399,10 @@ export class RoomCore {
       const to = typeof (msg as { to?: unknown }).to === 'string' ? this.members.get((msg as { to: string }).to) : undefined;
       if (!to || to.id === id) return this.bad(m);
       // R2861①: the teacher plays too (teacher <-> student hits land); only bots stay out
-      if (!this.pvp || m.role === 'bot' || to.role === 'bot') return { kind: 'none' };
+      if (m.role === 'bot' || to.role === 'bot') return { kind: 'none' };
+      // R3227 docs/03 D9: the PvP setting and the arena round decide whether and how a hit lands
+      const verdict = hitVerdict(this.pvpMode, this.arena, m.key, to.key, 'swing', now);
+      if (verdict !== 'arena' && verdict !== 'free') return { kind: 'none' };
       if (m.hitAt !== undefined && now - m.hitAt < this.t.hitCooldownMs) return { kind: 'none' };
       const dx = to.pose[0] - m.pose[0];
       const dz = to.pose[2] - m.pose[2];
@@ -302,18 +411,82 @@ export class RoomCore {
       if (to.hurtAt !== undefined && now - to.hurtAt < this.t.hitTakenGapMs) return { kind: 'none' };
       m.hitAt = now;
       to.hurtAt = now;
-      return { kind: 'broadcast', frame: JSON.stringify({ t: 'h', from: id, to: to.id, d: d > 1e-3 ? [r2(dx / d), r2(dz / d)] : [0, 0] }), exceptSelf: false };
+      const dir = d > 1e-3 ? [r2(dx / d), r2(dz / d)] : [0, 0];
+      if (verdict === 'arena') {
+        const o = this.arena!.hit(m.key, to.key, arenaSwingDamage(), now);
+        if (!o) return { kind: 'none' };
+        this.collectArena(now);
+        return { kind: 'broadcast', frame: JSON.stringify({ t: 'h', from: id, to: to.id, d: dir, dmg: o.dmg, hp: o.hp, ...(o.fell ? { fell: true } : {}) }), exceptSelf: false };
+      }
+      return { kind: 'broadcast', frame: JSON.stringify({ t: 'h', from: id, to: to.id, d: dir }), exceptSelf: false };
     }
     if (msg.t === 'pvp') {
-      if (m.role !== 'teacher' || typeof (msg as { on?: unknown }).on !== 'boolean') return this.bad(m);
-      this.pvp = (msg as { on: boolean }).on;
-      return { kind: 'broadcast', frame: JSON.stringify({ t: 'pvp', on: this.pvp }), exceptSelf: false };
+      const body = msg as { on?: unknown; mode?: unknown };
+      // the on/off form is the teacher's switch (R326); the three-way setting may also come from a seated child (R3227)
+      const mode: PvpMode | null = isPvpMode(body.mode) ? body.mode : typeof body.on === 'boolean' && m.role === 'teacher' ? (body.on ? 'on' : 'off') : null;
+      if (!mode || !this.canSetPvp(m)) return this.bad(m);
+      // a running round keeps the setting it started with (nobody switches hits off to stop a losing round)
+      if (this.arena && (this.arena.phase === 'round' || this.arena.phase === 'count')) return { kind: 'reply', frame: JSON.stringify({ t: 'pvp', on: this.pvp, mode: this.pvpMode }) };
+      this.pvpMode = mode;
+      return { kind: 'broadcast', frame: JSON.stringify({ t: 'pvp', on: this.pvp, mode: this.pvpMode }), exceptSelf: false };
     }
+    if (msg.t === 'ar') return this.arenaAction(m, msg as { a?: unknown; r?: unknown; on?: unknown }, now);
+    if (msg.t === 'vs') return this.voiceSkill(m, msg as { to?: unknown; x?: unknown }, now);
     if (msg.t === 'e') {
       if (typeof msg.e !== 'string' || !this.t.emotes.includes(msg.e)) return this.bad(m);
       return { kind: 'broadcast', frame: JSON.stringify({ t: 'e', id, e: msg.e }), exceptSelf: false };
     }
     return this.bad(m);
+  }
+
+  /** R3227 arena lobby (G13): enter, leave, pick a rule, ready. The changed view goes out through the outbox. */
+  private arenaAction(m: RoomMember, msg: { a?: unknown; r?: unknown; on?: unknown }, now: number): RoomReceive {
+    const arena = this.arena;
+    if (!arena) return { kind: 'none' };
+    if (m.role === 'bot') return { kind: 'none' };
+    const person = { id: m.id, key: m.key, name: m.name, role: m.role };
+    if (msg.a === 'lobby') arena.enterLobby(person, now);
+    else if (msg.a === 'leave') arena.leave(m.key, now);
+    else if (msg.a === 'rule' && isArenaRule(msg.r)) arena.setRule(m.key, msg.r, now);
+    else if (msg.a === 'ready' && typeof msg.on === 'boolean') arena.setReady(m.key, msg.on, now, this.pvpMode !== 'off');
+    else return this.bad(m);
+    this.collectArena(now);
+    return { kind: 'none' };
+  }
+
+  /**
+   * R3227 a voice skill in an arena round (docs/03 D9 "말로만 싸우기"): the room matches the words, checks the 8 s
+   * cooldown, the reach between the two last poses and the setting, then applies half damage (or heal / shield on the
+   * caster). Outside a round a skill reaches only the world's creatures (the client's own job).
+   */
+  private voiceSkill(m: RoomMember, msg: { to?: unknown; x?: unknown }, now: number): RoomReceive {
+    const arena = this.arena;
+    if (typeof msg.x !== 'string' || msg.x.length > 200) return this.bad(m);
+    if (!arena || !this.recognize || arena.phase !== 'round' || !arena.entrant(m.key)?.team) return { kind: 'none' };
+    const sk = this.recognize(msg.x);
+    if (!sk || !arena.skillReady(m.key, now)) return { kind: 'none' };
+    const base = { t: 'vs', from: m.id, v: sk.verb, g: sk.grade };
+    const power = TUNING.combat.voiceSkillMultiplier[sk.grade];
+    if (ARENA_ATTACK_VERBS.includes(sk.verb)) {
+      const to = typeof msg.to === 'string' ? this.members.get(msg.to) : undefined;
+      if (!to || to.id === m.id) return { kind: 'none' };
+      if (hitVerdict(this.pvpMode, arena, m.key, to.key, 'skill', now) !== 'arena') return { kind: 'none' };
+      const d = Math.hypot(to.pose[0] - m.pose[0], to.pose[2] - m.pose[2]);
+      if (d > arenaSkillReach(sk.grade) || Math.abs(to.pose[1] - m.pose[1]) > this.t.hitHeightM) return { kind: 'none' };
+      const o = arena.hit(m.key, to.key, arenaSkillDamage(sk.grade), now);
+      if (!o) return { kind: 'none' };
+      arena.noteSkill(m.key, now);
+      this.collectArena(now);
+      return { kind: 'broadcast', frame: JSON.stringify({ ...base, to: to.id, dmg: o.dmg, hp: o.hp, ...(o.fell ? { fell: true } : {}) }), exceptSelf: false };
+    }
+    arena.noteSkill(m.key, now);
+    if (sk.verb === 'heal') {
+      const hp = arena.heal(m.key, arenaSkillHeal(sk.grade));
+      this.collectArena(now);
+      return { kind: 'broadcast', frame: JSON.stringify({ ...base, hp }), exceptSelf: false };
+    }
+    if (sk.verb === 'shield') arena.shield(m.key, now + TUNING.combat.voiceSkill.shieldSec * power * 1000);
+    return { kind: 'broadcast', frame: JSON.stringify(base), exceptSelf: false };
   }
 
   private bad(m: RoomMember): RoomReceive {

@@ -172,7 +172,7 @@ describe('play fighting (R326 PvP)', () => {
     kid(core, 9, 2, 'teacher');
     expect(core.receive('k1', JSON.stringify({ t: 'pvp', on: false }), 10)).toEqual({ kind: 'none' });
     expect(core.pvp).toBe(true);
-    expect(core.receive('k9', JSON.stringify({ t: 'pvp', on: false }), 30)).toEqual({ kind: 'broadcast', frame: '{"t":"pvp","on":false}', exceptSelf: false });
+    expect(core.receive('k9', JSON.stringify({ t: 'pvp', on: false }), 30)).toEqual({ kind: 'broadcast', frame: '{"t":"pvp","on":false,"mode":"off"}', exceptSelf: false });
     expect(core.receive('k1', JSON.stringify({ t: 'h', to: 'k2' }), 40)).toEqual({ kind: 'none' });
     expect(core.receive('k9', JSON.stringify({ t: 'h', to: 'k2' }), 45)).toEqual({ kind: 'none' });
     const late = core.join({ id: 'k5', key: 'key5', name: 'n5', role: 'student' }, 50);

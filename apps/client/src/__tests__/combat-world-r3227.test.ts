@@ -144,7 +144,7 @@ describe('R3227 enemies on the screen', () => {
   });
 
   it('floorFrom finds the top of the first block under the start', () => {
-    const solid = (x: number, y: number) => (y <= 2 ? 1 : 0) && x >= 0;
+    const solid = (x: number, y: number) => (y <= 2 && x >= 0 ? 1 : 0);
     // block id 1 is a solid cube in blocks.ts collideHeight
     expect(floorFrom((x, y) => solid(x, y), 3, 3, 9, -5)).toBeGreaterThanOrEqual(3);
   });

@@ -18,8 +18,8 @@ const PASS_PER_MONTH = FREE_PLAY_LIMITS.guestPassesPerSeatPerMonth;
 export const REFUND_RULE = {
   short: '쓰기 전·결제 후 7일 안 환불',
   line: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불돼요. 한 번이라도 쓰기 시작한 뒤에는 환불되지 않아요.',
-  firstUse: '아이 기기에서 월드를 열거나 과외 수업에 들어가면 쓰기 시작한 거예요.',
-  legal: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불됩니다. 아이 기기에서 월드를 열거나 과외 수업에 들어가면 쓰기 시작한 것이고, 그 뒤에는 환불되지 않습니다(디지털콘텐츠 제공이 시작된 경우, 전자상거래법 제17조 제2항 제5호). 쓰지 않은 채 7일이 지난 경우는 보호자 화면에서 요청하면 LCW 운영팀이 직접 확인합니다.',
+  firstUse: '아이 기기에서 월드를 열거나 선생님 수업에 들어가면 쓰기 시작한 거예요.',
+  legal: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불됩니다. 아이 기기에서 월드를 열거나 선생님 수업에 들어가면 쓰기 시작한 것이고, 그 뒤에는 환불되지 않습니다(디지털콘텐츠 제공이 시작된 경우, 전자상거래법 제17조 제2항 제5호). 쓰지 않은 채 7일이 지난 경우는 보호자 화면에서 요청하면 LCW 운영팀이 직접 확인합니다.',
   beforeUse: '결제 다음 날부터 7일 안이면 이유를 묻지 않고 전액 환불해요.',
   unusedLate: '쓰지 않은 채 7일이 지났다면 보호자 화면의 좌석 메뉴에서 요청을 보내 주세요. LCW 운영팀이 직접 확인해요.',
   tryFirst: `결제 전에 ${TRY_MIN}분 체험과 친구 초대(${PASS_MIN}분)로 먼저 써 보세요.`
@@ -31,7 +31,7 @@ export const NAV = {
   parents: '학부모',
   play: '할 수 있는 것',
   /** R3227: footer only — lessons with a teacher are an extra on top of the world, not the front door. */
-  tutoring: '선생님과 수업(과외)',
+  tutoring: '선생님 수업(선택)',
   pricing: '요금',
   try: `${TRY_MIN}분 체험`,
   /** R329: the header names the account doors; the try stays a side line (landing hero, footer, world start screen). */
@@ -44,9 +44,9 @@ export const NAV = {
 } as const;
 
 export const HERO = {
-  eyebrow: '영어로 말해야 물건이 생기는 3D 블록 월드',
+  eyebrow: '마을 이웃·친구와 영어로 자유롭게 말하는 3D 블록 월드',
   title: '말하면 생기는 세계',
-  body: '짓고, 싸우고, 탐험하는 모든 순간에 영어로 말합니다. 더 좋은 문장이 더 좋은 장비가 됩니다.',
+  body: '대본 없이 마을 이웃·친구와 영어로 자유롭게 말해요. 짓고, 싸우고, 탐험하는 모든 순간에 말한 문장이 더 좋은 장비가 됩니다.',
   parents: '학부모님이세요?',
   parentsSub: '성장이 어떻게 보이는지',
   players: '플레이어세요?',
@@ -75,7 +75,7 @@ export const PLAY_GALLERY = {
     'cafe-grow': { title: '카페 주문 · 별 1개 → 3개', line: '짧게 말하면 별 1개, 한 번 더 길게 말하면 문장이 자라 별 3개가 돼요.', to: '/try' },
     'room-make': { title: '내 집 짓고 방 꾸미기', line: '벽·지붕·문을 쌓으면 방 검사가 빠진 걸 영어 문장으로 알려 줘요. 소리 내어 읽고 불빛·의자·탁자를 놓으면 ‘멋진 방이에요!’', to: '/world/' },
     'trade-swap': { title: '가게에서 물물교환', line: '파란 돌을 헬멧과 바꾸자고 영어로 흥정해요.', to: '/world/' },
-    'luna-guide': { title: '안내인 루나 선생님', line: '선생님 캐릭터에게 영어로 가게 가는 길을 물으면 그 가게로 바로 데려다줘요.', to: '/world/' },
+    'luna-guide': { title: '안내인 루나', line: '안내인 루나에게 영어로 가게 가는 길을 물으면 그 가게로 바로 데려다줘요.', to: '/world/' },
     'adventure-meet': { title: '휘파람 바람 섬들 모험', line: '마음이 엉킨 섬 주민을 만나면 다정한 영어로 말을 걸어 친구로 만들어요.', to: '/adventure/' }
   } as Readonly<Record<string, { title: string; line: string; to: string }>>
 } as const;
@@ -155,7 +155,7 @@ export const LANDING = {
   dialogNote: '코인은 월드 안에서만 쓰는 돈이에요. 현금으로 살 수 없어요.',
   tutoringTitle: '선생님과 함께하면',
   tutoringBody: '선생님이 아이의 월드에 NPC로 들어가 말을 걸고, 수업이 끝나면 숫자가 검증된 리포트를 보내 드려요.',
-  tutoringCta: '과외 수업 보기'
+  tutoringCta: '선생님 수업 보기'
 } as const;
 
 export const PARENTS = {
@@ -282,7 +282,7 @@ export const PLAY = {
 
 export const SHARE = {
   title: 'LCW — 말하면 생기는 세계',
-  text: '영어로 말해야 물건이 생기는 3D 월드래요. 한번 봐 주세요!',
+  text: '마을 이웃·친구와 영어로 자유롭게 말하는 3D 월드래요. 한번 봐 주세요!',
   copied: '링크를 복사했어요. 부모님께 붙여 넣어 보내 주세요.',
   failed: '복사가 안 됐어요. 주소창의 주소를 부모님께 보내 주세요.'
 } as const;
@@ -385,7 +385,7 @@ export const PRICING = {
     { k: '해지 뒤 월드', v: '30일 동안 읽기 전용으로 남고, 그 뒤에는 보관됩니다.' }
   ],
   startTitle: '시작하기',
-  startBody: '요금제는 위에서 바로 고를 수 있어요. 과외나 여러 좌석이 궁금하면 상담 신청에 "좌석 문의"라고 남겨 주세요.',
+  startBody: '요금제는 위에서 바로 고를 수 있어요. 선생님 수업이나 여러 좌석이 궁금하면 상담 신청에 "좌석 문의"라고 남겨 주세요.',
   startCta: '좌석 문의하기',
   faqTitle: '자주 묻는 질문'
 } as const;
@@ -673,7 +673,7 @@ export const LEARN_PAGES = [
 ] as const;
 
 export const FOOTER = {
-  tagline: '말하면 생기는 세계. 영어로 말해야 물건이 생기는 3D 블록 월드예요.',
+  tagline: '말하면 생기는 세계. 마을 이웃·친구와 영어로 자유롭게 말하는 3D 블록 월드예요.',
   colSite: '둘러보기',
   colLearn: '배우기',
   colTrust: '믿을 수 있게',
@@ -688,7 +688,7 @@ export const FOOTER = {
 } as const;
 
 export const META: Readonly<Record<string, { title: string; description: string }>> = {
-  '/about': { title: 'LCW — 말하면 생기는 세계', description: `영어로 말해야 물건이 생기는 3D 블록 월드. 설치·가입 없이 ${TRY_MIN}분 체험.` },
+  '/about': { title: 'LCW — 말하면 생기는 세계', description: `마을 이웃·친구와 영어로 자유롭게 말하는 3D 블록 월드. 말한 문장이 물건과 장비가 돼요. 설치·가입 없이 ${TRY_MIN}분 체험.` },
   '/parents': { title: '학부모님께 — LCW', description: '아이가 대본 없이 영어로 말한 양과 길이를 매주 숫자와 육성으로 확인하세요.' },
   '/play': { title: '플레이어에게 — LCW', description: '네 월드는 네가 만든다. 짓고, 터뜨리고, 하늘섬까지. 필요한 건 영어 한 문장.' },
   '/tutoring': { title: '과외 수업 — LCW', description: '선생님이 아이의 월드에 NPC로 들어가는 120분 영어 회화 수업과 수업 리포트.' },

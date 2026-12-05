@@ -232,7 +232,7 @@ export function ParentsPage(): React.ReactElement {
             <p className="s-muted">{PARENTS.tutoringBody}</p>
           </div>
           <SLink to="/tutoring" className="s-btn">
-            과외 수업 보기 →
+            선생님 수업 보기 →
           </SLink>
         </div>
       </section>

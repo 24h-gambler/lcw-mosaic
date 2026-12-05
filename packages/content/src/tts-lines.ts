@@ -4,6 +4,7 @@ import { chunkPhrases } from './echo-chunks.js';
 import { TRY_CAFE_OFFERS } from './try-order.js';
 import { adventureFixedLines } from './adventure.js';
 import { LESSON_PLANS, getLessonNpc } from './lesson-plans.js';
+import { talkBankLines } from './npc-talk.js';
 
 /**
  * English the public site speaks (apps/web: /try cafe owner, 🔊 buttons on the pages). Kept here so the server can
@@ -99,6 +100,10 @@ export function fixedTtsLines(lang: string = 'en', opts: { priorityOnly?: boolea
   const cafe = voiceForCtx('cafe', lang);
   for (const line of SITE_SPOKEN_LINES.npc) add(line, cafe);
   for (const line of SITE_SPOKEN_LINES.model) add(line, model);
+  // R3227 free talk: the bank answers of the town NPCs (when the model is out of budget) and the sentences offered under them
+  const talk = talkBankLines();
+  for (const [ctx, line] of talk.npc) add(line, voiceForCtx(ctx, lang));
+  for (const line of talk.child) add(line, model);
   // The echo step's pieces (DialogPanel 🔊 on each piece, chunkPhrases) of every sentence the model voice reads.
   const modelLines = out.filter((l) => l.voice === model).map((l) => l.text);
   for (const text of modelLines) for (const piece of chunkPhrases(text)) add(piece, model);

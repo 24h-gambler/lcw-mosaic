@@ -465,3 +465,74 @@ export function tradeLines(itemKey: string): { offer: string; accept: string } {
   const name = i ? `${i.adj} ${i.label}` : itemKey.replace(/^furn_/, '').replace(/_/g, ' ');
   return { offer: `Do you want my ${name}?`, accept: `Can I buy your ${name}, please?` };
 }
+
+/**
+ * R3227 (Dan 12-05 "자유도 있게 회화하는 것이 key 목표"): other English words a child may use for a shop thing (the
+ * label itself always counts) — "Can I have a spade?" finds the shovel, "a dog" the puppy. docs/04 4.4 step 2: the
+ * parser reads these, the server still decides what is sold and at what price from the bank.
+ */
+export const SHOP_ALIASES: Readonly<Record<string, readonly string[]>> = {
+  sneakers_red: ['shoes', 'sneaker', 'trainers'],
+  rain_boots: ['rain boot', 'wellies'],
+  coat_winter: ['winter coat', 'jacket'],
+  shirt_striped: ['t-shirt', 'tshirt', 't shirt'],
+  wings_fairy: ['wing', 'fairy wings'],
+  fishing_rod: ['fishing pole'],
+  shovel: ['spade'],
+  axe: ['hatchet'],
+  sword: ['knife', 'blade'],
+  magnifier: ['magnifier'],
+  flashlight: ['flash light', 'torch light'],
+  flower_vase: ['vase'],
+  rug_round: ['carpet'],
+  bookshelf: ['book shelf', 'shelf'],
+  plant_pot: ['plant pot', 'flower pot'],
+  picture_frame: ['picture frame', 'frame'],
+  fish_tank: ['aquarium'],
+  pet_puppy: ['dog'],
+  pet_kitten: ['cat'],
+  pet_bunny: ['rabbit'],
+  pet_parrot: ['bird'],
+  pet_turtle: ['tortoise'],
+  pet_bowl: ['bowl'],
+  water_bottle: ['water', 'bottle of water'],
+  juice_box: ['juice'],
+  mat_plank: ['plank', 'wood'],
+  mat_log: ['log'],
+  mat_brick: ['brick'],
+  mat_stone_brick: ['stone brick'],
+  mat_glass: ['window', 'glass'],
+  mat_roof_tile_red: ['roof tile', 'roof'],
+  mat_roof_tile_blue: ['roof tile', 'roof'],
+  mat_fence: ['fence'],
+  mat_ladder: ['ladder'],
+  mat_torch: ['torch'],
+  mat_carpet: ['carpet'],
+  mat_wool_white: ['wool'],
+  mat_wool_blue: ['wool'],
+  mat_hay_bale: ['hay'],
+  mat_flower_pot_block: ['flower pot'],
+  mat_leaves: ['leaf'],
+  mat_sand: ['sand'],
+  mat_iron_plate: ['iron plate']
+};
+
+/**
+ * Korean words for shop things (docs/04 4.4: the 한영 사전 turns "도끼 주세요" into "axe please"). Merged into
+ * LEXICON_L1_KO_EN (lang-en-ko.ts) without overwriting an older entry. Value = the English the parser finds.
+ */
+export const SHOP_LEXICON_KO_EN: Readonly<Record<string, string>> = {
+  모자: 'hat', 야구모자: 'cap', 선글라스: 'sunglasses', 왕관: 'crown', 후드티: 'hoodie', 셔츠: 'shirt', 원피스: 'dress',
+  운동화: 'sneakers', 신발: 'shoes', 장화: 'rain boots', 망토: 'cape', 날개: 'wings',
+  낚싯대: 'fishing rod', 삽: 'shovel', 도끼: 'axe', 칼: 'sword', 물뿌리개: 'watering can', 돋보기: 'magnifying glass',
+  손전등: 'flashlight', 붓: 'paint brush', 카메라: 'camera', 연: 'kite',
+  꽃병: 'flower vase', 러그: 'rug', 카펫: 'carpet', 시계: 'clock', 책장: 'bookshelf', 화분: 'plant', 액자: 'picture frame',
+  어항: 'fish tank', 스노볼: 'snow globe',
+  강아지: 'puppy', 고양이: 'kitten', 토끼: 'bunny', 햄스터: 'hamster', 앵무새: 'parrot', 거북이: 'turtle',
+  '펫 침대': 'pet bed', 밥그릇: 'pet bowl', 공: 'ball',
+  사과: 'apple', 바나나: 'banana', 샌드위치: 'sandwich', 수프: 'soup', 주먹밥: 'rice ball', 쿠키: 'cookie',
+  물병: 'water bottle', 주스팩: 'juice box',
+  통나무: 'log', 돌벽돌: 'stone brick', 지붕: 'roof tile', 문: 'door', 울타리: 'fence', 사다리: 'ladder', 횃불: 'torch',
+  양털: 'wool', 건초: 'hay', 모래: 'sand', 철판: 'iron plate',
+  침대: 'bed', 의자: 'chair', 소파: 'sofa', 탁자: 'table', 책상: 'desk', 작업대: 'workbench', 스탠드: 'floor lamp', 램프: 'table lamp'
+};

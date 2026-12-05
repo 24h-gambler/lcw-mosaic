@@ -48,6 +48,8 @@ export interface DialogConfig {
   onSkip?: (s: { kind: 'follow_up' | 'close'; question: string; tried: boolean }) => void;
   /** Voice and face of another ctx (the errand giver pointing the way). */
   voiceCtx?: string;
+  /** R3227: solo free talk with this NPC (dialog/talk.ts createTalkSession); absent in lessons. */
+  talk?: unknown;
 }
 
 export interface DialogResultLike {
@@ -205,6 +207,8 @@ interface DialogModule {
   ) => { npcLine: string; offers?: NonNullable<DialogConfig['offers']>; followUps?: string[]; followUpSubmit?: (u: unknown) => Promise<DialogResultLike> };
   /** A solo window finished: moves the town goal chain and the talk count (dialog/npc-lines.ts). */
   noteSoloDone?: (npcCtx: string, r: DialogResultLike) => void;
+  /** R3227: the window's free talk with its NPC (dialog/talk.ts); `persona` = who answers (the voice ctx or the ctx). */
+  createTalkSession?: (opts: { npc: NpcRef; persona: string; level: Level; player?: SoloPlayer }) => unknown;
 }
 interface ReviewModule {
   /** Review signs of the child's memory cards (dialog domain, docs/03 D8). */
@@ -417,6 +421,7 @@ function DialogHost(props: {
       {...(cfg.voiceCtx ? { voiceCtx: cfg.voiceCtx } : {})}
       {...(cfg.skipNeedsTry ? { skipNeedsTry: true } : {})}
       {...(cfg.onSkip ? { onSkip: cfg.onSkip } : {})}
+      {...(cfg.talk ? { talk: cfg.talk } : {})}
       submit={submit}
       onDone={onDone}
       onResult={play}
@@ -457,6 +462,7 @@ export function App(): React.ReactElement {
   // The errand shape of a solo dialog is fixed when its window opens (a step it moves must not swap its sentences).
   const errandDialog = useRef<{ npc: NpcRef | null; ed: ErrandDialogLike | null }>({ npc: null, ed: null });
   const soloPlan = useRef<{ npc: NpcRef | null; plan: ReturnType<NonNullable<DialogModule['soloTalkPlan']>> | null }>({ npc: null, plan: null });
+  const soloTalk = useRef<{ npc: NpcRef | null; session: unknown }>({ npc: null, session: null });
   const [failed, setFailed] = useState(false);
   const [identity, setIdentity] = useState<PlayerIdentity | null>(null);
   const [tooSlow, setTooSlow] = useState(false);
@@ -834,6 +840,17 @@ export function App(): React.ReactElement {
     };
   }
   const plan = soloPlan.current.plan;
+  // R3227 (Dan 12-05): outside a lesson every town NPC window takes free talk (docs/04 4.1); taken once per opened window.
+  if (soloTalk.current.npc !== soloNpc) {
+    soloTalk.current = {
+      npc: soloNpc,
+      session:
+        soloNpc && dialogNpc && !lessonOn && dialogMod?.createTalkSession
+          ? dialogMod.createTalkSession({ npc: dialogNpc, persona: ed?.voiceCtx ?? dialogNpc.ctx, level: soloLevel ?? 'L1', player: soloPlayerOf(identity) })
+          : null
+    };
+  }
+  const talkSession = soloTalk.current.session;
   // Not the shop (its sentences buy things: solo route) nor an errand step (the errand's own route): those keep their
   // own answers, so a purchase or a hand-over never vanishes into lesson talk (review R326).
   const lessonTalk = lessonOn && !ed && soloNpc?.ctx !== 'trade_shop' ? lessonSubmitFn : null;
@@ -848,6 +865,7 @@ export function App(): React.ReactElement {
     ...(plan ? { npcLine: plan.npcLine, ...(plan.offers ? { offers: plan.offers } : {}), ...(plan.followUps ? { followUps: plan.followUps } : {}), ...(plan.followUpSubmit ? { followUpSubmit: plan.followUpSubmit } : {}) } : {}),
     ...(sayItem && soloNpc?.ctx === 'trade_shop' && shopSayOffers(sayItem, soloLevel ?? 'L1').length > 0 ? { offers: shopSayOffers(sayItem, soloLevel ?? 'L1') } : {}),
     ...(ed ? { offers: ed.offers, npcLine: ed.npcLine, ...(ed.voiceCtx ? { voiceCtx: ed.voiceCtx } : {}) } : {}),
+    ...(talkSession && !lessonTalk ? { talk: talkSession } : {}),
     // R326 ⑫: in a lesson a passer-by is talked to in the child's own words, as lesson talk (ideas only, follow-ups too)
     ...(lessonTalk ? { mode: 'free' as const, followUpSubmit: lessonTalk, skipNeedsTry: true } : {}),
     onDone: (r) => {

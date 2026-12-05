@@ -1,4 +1,4 @@
-import { SHOP_CATALOG, shopOrderLines } from './shop-catalog.js';
+import { SHOP_CATALOG, SHOP_LEXICON_KO_EN, shopOrderLines } from './shop-catalog.js';
 
 export type LangLevel = 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6';
 
@@ -130,7 +130,7 @@ export const FUNCTION_WORDS = new Set([
  * Korean -> English normalization dictionary (docs/04 4.4).
  * Keys are matched longest-first during mixed-utterance normalization.
  */
-export const LEXICON_L1_KO_EN: Record<string, string> = {
+const LEXICON_BASE: Record<string, string> = {
   // Speech-bubble chatter (docs/04 4.12)
   '이거': 'this',
   '어디': 'where',
@@ -267,6 +267,9 @@ export const LEXICON_L1_KO_EN: Record<string, string> = {
   '교환': 'trade',
   '줄게요': 'will give'
 };
+
+/** The base table plus the shop things' Korean words (R3227); an older entry is never overwritten. */
+export const LEXICON_L1_KO_EN: Record<string, string> = { ...SHOP_LEXICON_KO_EN, ...LEXICON_BASE };
 
 /**
  * Cafe menu (WP-107: 12 drinks x 6 modifiers). `temp` keeps the bank from teaching nonsense such as
@@ -1326,6 +1329,11 @@ export const UI_STRINGS_KO = {
     priceAria: '{coins}코인',
     freePrompt: '하고 싶은 말을 영어로 해 봐요. 한국어를 섞어도 괜찮아요!',
     ideas: '이런 말도 할 수 있어요',
+    /** R3227 자유 회화: 마을 NPC 와 마음껏 이야기해요 (docs/04 4.1). */
+    talkPrompt: '하고 싶은 말을 영어로 마음껏 해 봐요. 아래 말을 골라 써도 좋아요!',
+    talkIdeas: '이렇게 말해 볼까요?',
+    talkEarned: '코인 {n}개를 받았어요!',
+    talkDone: '다음에 또 이야기해요!',
     /** A follow-up question in the same window (R2625: the NPC asks the next thing, never the same line again). */
     followUpHint: '내 생각을 영어로 자유롭게 말해 봐요. 짧아도 괜찮아요!',
     followUpSkip: '다음으로',

@@ -34,13 +34,12 @@ import { injectShowroomShareMeta, showroomTokenFromPath } from './showroom-page.
 import { createInitialPlayerState } from '@lcw/sim-core';
 import { z } from 'zod';
 import { FREE_TIER_LIMITS, OPS_SHARE, ttsNeurons, type QuotaMeter, type TtsEngine } from '@lcw/quota';
-import type { LlmConverseInput } from '@lcw/schemas';
 import { createEdgeApp } from './app.js';
 import { priceIndexOf, runWeeklyPriceIndexes } from './economy.js';
 import { handleServerStt } from './stt.js';
 import { isTestPlayerId } from './nickname.js';
 import { TTS_UPLOAD, handleTts, handleTtsUpload, localLinesList, parseTryVoice, prebuildFixedLines, runTtsCron, synthesize, ttsStatus, type TtsDeps } from './tts.js';
-import { normalizeTtsText } from '@lcw/content';
+import { TALK_LIMITS, normalizeTtsText } from '@lcw/content';
 import { activeLessonStarts, buildQuotaAdminApp, createDayMeter, ensureQuotaSchema, quotaHealth, readQuotaSettings, rollupQuota } from './quota.js';
 import {
   createDurableSqliteExecutor,
@@ -319,8 +318,10 @@ export class PlatformDO {
       quota: this.quota,
       nowMs: () => Date.now(),
       // The understand route awaits the model but does not use its answer yet, so calling it would only burn the
-      // daily Workers AI budget. Wire runAiCapped back in when the LLM reply is consumed (docs/04 §4.4).
+      // daily Workers AI budget (docs/04 §4.4). R3227: the NPC's free-talk answer IS consumed (talk.ts), through the
+      // same ladder: seat id = the child's player id (the meter's key, never sent to the model).
       runWorkersAi: undefined,
+      runTalkAi: (req, opts) => this.runAiCapped(TALK_LIMITS.model, req, { seatId: opts.seatId, neurons: TALK_LIMITS.aiNeurons }),
       priceIndex: (worldId) => priceIndexOf(this.sql, worldId),
       // No R2 binding → no offer: the device then records nothing.
       offerVoiceUpload: async (p) =>
@@ -343,14 +344,17 @@ export class PlatformDO {
    * AI for lesson rooms, stage 3+ and limit 0 are bank only), the neurons are counted before the call so a failed
    * call never overshoots, and the durable per-day call count stays as a second cap. Null = use the bank.
    */
-  async runAiCapped(model: string, input: LlmConverseInput, opts: { seatId?: string; isLesson?: boolean; neurons?: number } = {}): Promise<unknown> {
+  async runAiCapped(model: string, input: unknown, opts: { seatId?: string; isLesson?: boolean; neurons?: number } = {}): Promise<unknown> {
     const day = utcDay(Date.now());
-    const used = this.sql.get<{ used: number }>(
-      "select used from quota_daily where day = ? and k = 'ai_calls'",
+    // The durable second cap is in neurons (AI_DAILY_CALL_CAP calls of the 100-neuron default): a talk answer is a
+    // 12-neuron call, so counting calls would stop the whole service after 100 chats (R3227).
+    const usedNeurons = this.sql.get<{ used: number }>(
+      "select used from quota_daily where day = ? and k = 'ai_neurons'",
       [day]
     )?.used ?? 0;
+    const cost = opts.neurons ?? 100;
     const ai = workersAi(this.env);
-    if (used >= AI_DAILY_CALL_CAP || !ai) return null;
+    if (usedNeurons + cost > AI_DAILY_CALL_CAP * 100 || !ai) return null;
     const now = Date.now();
     this.quota.setScheduledLessons(activeLessonStarts(this.sql, now));
     const seatId = opts.seatId ?? 'server';
@@ -359,6 +363,10 @@ export class PlatformDO {
     this.sql.run(
       "insert into quota_daily (day, k, used) values (?, 'ai_calls', 1) on conflict(day, k) do update set used = used + 1",
       [day]
+    );
+    this.sql.run(
+      "insert into quota_daily (day, k, used) values (?, 'ai_neurons', ?) on conflict(day, k) do update set used = used + excluded.used",
+      [day, cost]
     );
     return ai.run(model, input);
   }
@@ -794,6 +802,23 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
     const body = (await c.req.json().catch(() => null)) as unknown;
     return body && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
   };
+  // R3227 free talk: the child's own talk with a town NPC (talk.ts); the same child tokens and the seat gate as a score.
+  app.post('/v1/converse/reply', async (c, next) => {
+    if (isOperator(c.req.raw, env.LCW_OPERATOR_TOKEN)) return next();
+    const s = await soloPlayer(c.req.raw);
+    if (!s) return next();
+    const body = await readBody(c);
+    const blocked = seatBlocked(s);
+    if (blocked) return blocked;
+    if (!body) return c.json({ error: 'invalid_reply_request' }, 400);
+    return forwardSolo(c.req.url, s, body, (p) => ({
+      player_id: p.player_id,
+      world_id: p.world_id,
+      session_kind: 'solo',
+      session_id: p.session_id,
+      level: p.level
+    }));
+  });
   app.post('/v1/converse/score', async (c, next) => {
     if (isOperator(c.req.raw, env.LCW_OPERATOR_TOKEN)) return next();
     const s = await soloPlayer(c.req.raw);

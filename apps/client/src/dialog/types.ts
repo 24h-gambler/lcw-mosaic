@@ -23,6 +23,11 @@ export interface DialogOffer {
    * the sentence sells nothing (asking the way, barter, errands, lessons).
    */
   price?: number;
+  /**
+   * R3227: a sentence to try, not a sentence of the bank (the NPC's "say it better" under a free talk answer). Saying it
+   * continues the talk; the server never grants or prices anything for it.
+   */
+  idea?: boolean;
 }
 
 /** What the world can draw for the dialog window (world api renderPreview; transparent PNG data URL or null). */
@@ -53,6 +58,49 @@ export interface DialogResult {
   errand?: { state: 'offered' | 'accepted' | 'carrying' | 'done'; rewardCoins?: number };
   /** Lesson: this goal already had its stars in the stage, so this answer earned none (server `repeat`, R2627). */
   repeat?: boolean;
+}
+
+/**
+ * R3227 free talk (docs/04 4.1): what the child said to a town NPC is read three ways. `read`: one of the sentences on
+ * screen (scored by the server as before). `order`: a thing the NPC's place has, named in the child's own words — the
+ * window now offers that thing's 1-3★ sentences. `chat`: anything else — the NPC answers (`reply`).
+ */
+export type TalkIntent =
+  | { kind: 'read' }
+  | { kind: 'order'; offers: DialogOffer[]; npcLine: string; itemKey: string }
+  | { kind: 'chat' };
+
+export interface TalkTurn {
+  transcript: string;
+  source: SttSource;
+  confidence: number;
+  durMs: number;
+  latencyMs: number;
+  dialogId: string;
+  history: ReadonlyArray<{ who: 'npc' | 'child'; text: string }>;
+  /** The recorded turn (only with `recordClip`), uploaded in the background when the server asks. */
+  clip?: Promise<Blob | null>;
+}
+
+export interface TalkReply {
+  line: string;
+  ideas: DialogOffer[];
+  source: 'ai' | 'bank';
+  stars: number;
+  pass: boolean;
+  coinsEarned?: number;
+  coinsTotal?: number;
+  turnsLeft: number;
+  /** Guest on this device (no linked device, no lesson): the bank answered locally, nothing is paid. */
+  practice?: boolean;
+}
+
+export interface TalkSession {
+  classify(transcript: string, offers: readonly DialogOffer[], hint: DialogHint): TalkIntent;
+  /** One chat turn. Server trouble never ends the talk (the bank answers on the device); a lost login throws SubmitError('auth'). */
+  reply(t: TalkTurn): Promise<TalkReply>;
+  /** The NPC's lines for the window's turns. */
+  maxTurns: number;
 }
 
 /**
@@ -139,4 +187,6 @@ export interface DialogPanelProps {
   recordClip?: boolean;
   /** The world's 3D thumbnails (item the sentence buys, the NPC's face); without it the window shows pictures. */
   renderPreview?: RenderPreview;
+  /** R3227: solo free talk with this NPC (outside lessons). Absent = the window works as before. */
+  talk?: TalkSession;
 }

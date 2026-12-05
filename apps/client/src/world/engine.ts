@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, AIRLOCK, HAZARD_SUIT, bandHazard, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, structureAt, dungeonGuards, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, AIRLOCK, HAZARD_SUIT, bandHazard, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, structureAt, dungeonGuards, toolBreakSeconds, weaponInHand, weaponKit, effectiveHeld, wearKeyOf, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
@@ -382,6 +382,16 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   await yieldToMain();
   let heldItem: THREE.Group | null = null;
   let heldKey: string | null = null;
+  // R3227 wear (sim-core wear.ts): carried things the frame says are broken, and who hears each use of the thing in hand
+  // (a swing that lands, a shot, a block broken by hand) — the frame gathers them into one server request
+  const brokenKeys = new Set<string>();
+  const wearListeners = new Set<(itemKey: string) => void>();
+  let wearUses = 0;
+  const wearHeld = (): void => {
+    if (!heldKey || !wearKeyOf(heldKey) || brokenKeys.has(heldKey)) return;
+    wearUses++;
+    for (const cb of wearListeners) cb(heldKey);
+  };
   // R2904①: the pickaxe tier in hand decides which ores break (sim-core pickTier; the server checks owned tools)
   // R2904①: the screen mirrors the server (mineTierOf owned tools): a pickaxe bought in the shop or kept in the bag lets the
   // child mine its ores without first having it in hand; the best of what is owned and what is held
@@ -791,7 +801,7 @@ ${line(s.help)}` : line(s.text), 4000);
     sfx.play('blk.place', { pitch: (Math.random() - 0.5) * 2 });
     return true;
   };
-  const doBreak = (cell: { x: number; y: number; z: number }): boolean => {
+  const doBreak = (cell: { x: number; y: number; z: number }, byHand = true): boolean => {
     const before = world.getBlock(cell.x, cell.y, cell.z);
     const r = builder.breakAt(cell, performance.now());
     if (!r.ok) {
@@ -799,6 +809,7 @@ ${line(s.help)}` : line(s.text), 4000);
       return false;
     }
     sfx.play('blk.break', { pitch: (Math.random() - 0.5) * 2 });
+    if (byHand) wearHeld();
     const look = blockLook(before);
     const col = before ? new THREE.Color(look.sound === 'wood' ? 0xc98a4a : look.sound === 'glass' ? 0xbfe6ff : look.sound === 'cloth' ? 0xfff3d6 : look.sound === 'dirt' || look.sound === 'plant' ? 0x7a5a3a : 0x9aa3b2) : new THREE.Color(0xc98a4a);
     if (!reduceMotion) effects.burst(cell.x + 0.5, cell.y + 0.5, cell.z + 0.5, col, 14, 2.5, 0.1, 0.7);
@@ -1299,6 +1310,8 @@ ${line(s.help)}` : line(s.text), 4000);
     }
   })();
   const AMMO_ITEM: Record<string, string> = { arrow: 'arrows', pebble: 'pebbles' };
+  /** the thing in hand counts as an empty hand while it is broken (sim-core wear.ts; nothing is lost) */
+  const heldNow = (): string | null => effectiveHeld(heldKey, (k) => brokenKeys.has(k));
   const ammoLeft = (a: string): number => Math.max(0, ownedNow.filter((k) => k === AMMO_ITEM[a]).length * (TUNING.combat.ammoPack[a] ?? 0) - (ammoUsed[a] ?? 0));
   const useAmmo = (a: string): void => {
     ammoUsed[a] = (ammoUsed[a] ?? 0) + 1;
@@ -1355,7 +1368,7 @@ ${line(s.help)}` : line(s.text), 4000);
    */
   const attackAt = (cx: number, cy: number): boolean => {
     if (lessonMode || paused || attract) return false;
-    const weapon = weaponInHand(heldKey);
+    const weapon = weaponInHand(heldNow());
     const kit = weaponKit(weapon);
     const now = performance.now();
     const ray = rayAt(cx, cy);
@@ -1368,6 +1381,7 @@ ${line(s.help)}` : line(s.text), 4000);
       }
       lastSwingAt = now;
       useAmmo(ammo);
+      wearHeld();
       combatCounts.shots++;
       hands.swing();
       sfx.play('blk.place', { pitch: 10 });
@@ -1401,6 +1415,7 @@ ${line(s.help)}` : line(s.text), 4000);
     if (now - lastSwingAt < kit.cooldownSec * 1000) return true;
     lastSwingAt = now;
     combatCounts.swings++;
+    wearHeld();
     hands.swing();
     const d = Math.hypot(target.x - body.x, target.z - body.z) || 1;
     target.x += ((target.x - body.x) / d) * 0.5;
@@ -1436,7 +1451,7 @@ ${line(s.help)}` : line(s.text), 4000);
     }
     lastSkillAt = now;
     combatCounts.skills++;
-    const fx = skillEffect(sk, weaponInHand(heldKey));
+    const fx = skillEffect(sk, weaponInHand(heldNow()));
     const targets = skillTargets(fx.reachM);
     const col = new THREE.Color(({ freeze: 0x9ad8ff, burn: 0xff8a3a, push: 0xffffff, pull: 0xc9a0ff, heal: 0x6fe08a, shield: 0x7ab8ff, jump: 0xfff3a0, light: 0xffe08a, call: 0xffa0d0, break: 0xb0b0b0, slow: 0x8fa8ff, hide: 0x7a7a8c } as Record<string, number>)[sk.verb] ?? 0xffffff);
     effects.burst(body.x, body.y + 1.2, body.z, col, fx.bonus ? 40 : 22, 4, 0.14, 0.9);
@@ -1466,7 +1481,7 @@ ${line(s.help)}` : line(s.text), 4000);
     else if (sk.verb === 'hide') enemies.hiddenUntil = now / 1000 + fx.seconds;
     else if (sk.verb === 'break') {
       const a = aimAt(viewW / 2, viewH / 2);
-      if (a && buildActive) doBreak(a.hit);
+      if (a && buildActive) doBreak(a.hit, false);
     }
     return { cast: true, verb: sk.verb, grade: sk.grade, power: fx.power, targets: targets.length };
   };
@@ -2241,7 +2256,7 @@ ${line(s.help)}` : line(s.text), 4000);
         return;
       }
       // R2861①: the axe cuts wood, the shovel digs earth, the pickaxe mines stone (sim-core toolBreakSeconds)
-      const handS = toolBreakSeconds(blockAt(aim.hit.x, aim.hit.y, aim.hit.z), heldKey);
+      const handS = toolBreakSeconds(blockAt(aim.hit.x, aim.hit.y, aim.hit.z), heldNow());
       hold.progress += dt / Math.max(0.001, Math.min(aim.breakS, handS));
       if (hold.progress >= 1) {
         doBreak(aim.hit);
@@ -3184,7 +3199,7 @@ ${line(s.help)}` : line(s.text), 4000);
       moveMult = Math.min(1, Math.max(0.3, Number.isFinite(mult) ? mult : 1));
       canRun = run;
     },
-    notice: (text) => hud.notice(text),
+    notice: (text, ms) => hud.notice(text, ms),
     // R3227 combat (docs/03 D9): the gauges take the health, the frame asks the server for coins and the fee
     setWorn: (sockets) => {
       for (const k of Object.keys(wornNow)) delete wornNow[k];
@@ -3212,6 +3227,15 @@ ${line(s.help)}` : line(s.text), 4000);
       dizzyUntil = performance.now() + sec * 1000;
     },
     castSkill,
+    // R3227 wear: the frame gathers the uses for the server and tells which carried things are broken
+    onWear: (cb) => {
+      wearListeners.add(cb);
+      return () => wearListeners.delete(cb);
+    },
+    setBroken: (keys) => {
+      brokenKeys.clear();
+      for (const k of keys) brokenKeys.add(k);
+    },
     attackNow: () => {
       attackAt(viewW / 2, viewH / 2);
     },
@@ -3469,7 +3493,7 @@ ${line(s.help)}` : line(s.text), 4000);
           return { mode: camMode, pos: { x: r(camPos.x), y: r(camPos.y), z: r(camPos.z) }, dir: { x: r(dx / l), y: r(dy / l), z: r(dz / l) }, errDeg: r(viewErr), errMaxDeg: r(viewErrMax) };
         })(),
         dialogShot: dialogShotStats(),
-        combat: { alive: enemies.alive, kinds: [...enemies.enemies.values()].map((e) => e.kind), ...combatCounts, weapon: weaponInHand(heldKey), guarding, dizzy: performance.now() < dizzyUntil, arrows: ammoLeft('arrow'), pebbles: ammoLeft('pebble') },
+        combat: { alive: enemies.alive, kinds: [...enemies.enemies.values()].map((e) => e.kind), ...combatCounts, weapon: weaponInHand(heldNow()), held: heldKey, broken: [...brokenKeys], wears: wearUses, guarding, dizzy: performance.now() < dizzyUntil, arrows: ammoLeft('arrow'), pebbles: ammoLeft('pebble') },
         interact: {
           near: nearNpc?.def.id ?? null,
           goal: goalNpcId,

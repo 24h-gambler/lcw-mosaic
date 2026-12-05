@@ -491,6 +491,18 @@ export function tradeLines(itemKey: string): { offer: string; accept: string } {
 }
 
 /**
+ * R3227 repair lines (docs/03 D3 "수리(비복습 내구도)", D9 회화 접점 "무기 주문, 수리, …"): what the child says to have a
+ * worn weapon or tool fixed for coins, by grade like the order lines — [1★ plain, 2★ "I want to …", 3★ polite + purpose].
+ * The server (edge wear.ts) takes the best grade that passes and gives that star discount; the bag shows the same lines.
+ */
+export function repairLines(itemKey: string): [string, string, string] {
+  const i = shopItem(itemKey);
+  const label = i ? i.label : itemKey.replace(/_/g, ' ');
+  const full = i && !label.split(' ').includes(i.adj) ? `${i.adj} ${label}` : label;
+  return [`Fix my ${label}, please.`, `I want to repair my ${label}.`, `Could you repair my ${full} so that I can use it again?`];
+}
+
+/**
  * R3227 (Dan 12-05 "자유도 있게 회화하는 것이 key 목표"): other English words a child may use for a shop thing (the
  * label itself always counts) — "Can I have a spade?" finds the shovel, "a dog" the puppy. docs/04 4.4 step 2: the
  * parser reads these, the server still decides what is sold and at what price from the bank.

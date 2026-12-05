@@ -5,7 +5,7 @@
  * The export names keep their old `_KO` suffix so the frame and lesson lanes keep compiling; the words are English.
  * English target sentences of the lesson come from content.
  */
-import { CAFE_MENU, FURNITURE_SHOP_GOODS, GUIDE_PLACES, TRADE_SHOP_GOODS, teacherLabel } from '@lcw/content';
+import { CAFE_MENU, FURNITURE_SHOP_GOODS, GUIDE_PLACES, TRADE_SHOP_GOODS, shopItem, teacherLabel } from '@lcw/content';
 import { helpKoOn, say, type Bi } from './lang.js';
 
 
@@ -74,6 +74,8 @@ const WORLD_STRINGS_KO = {
   skillBtn: '말하기 기술',
   guardUp: '막는 중',
   noAmmo: '화살이나 돌멩이가 다 떨어졌어요. 상점에서 사요',
+  gearBroke: (name: string): string => `${name}${subjectParticle(name)} 망가졌어요! 가방(I)에서 고쳐요`,
+  gearBrokenHeld: (name: string): string => `${name}${subjectParticle(name)} 망가져 있어요(맨손처럼 약해요). 가방(I)에서 고쳐요`,
   skillWait: '조금 있다가 다시 말할 수 있어요',
   skillListen: '말해 보세요! (예: Freeze the slime!)',
   skillMissed: '기술 낱말로 시작해 보세요 (freeze, burn, push …)',
@@ -218,6 +220,8 @@ const WORLD_STRINGS_EN: typeof WORLD_STRINGS_KO = {
   skillBtn: 'Say a skill',
   guardUp: 'Guarding',
   noAmmo: 'Out of arrows or pebbles. Buy more at the shop',
+  gearBroke: (name: string): string => `Your ${name} wore out! Fix it in the bag (I)`,
+  gearBrokenHeld: (name: string): string => `Your ${name} is worn out (weak as a bare hand). Fix it in the bag (I)`,
   skillWait: 'You can say another one in a moment',
   skillListen: 'Say it! (like: Freeze the slime!)',
   skillMissed: 'Start with a skill word (freeze, burn, push ...)',
@@ -661,6 +665,21 @@ export function itemGotText(key: string): string {
   return joinHelp(WORLD_STRINGS_EN.itemGot(en), WORLD_STRINGS_KO.itemGot(ko));
 }
 
+/**
+ * R3227 wear: "Your wooden sword wore out! …" (and the Korean on a second line with the help on), each side with the thing's own name
+ * (`held`: picked up while already worn out).
+ */
+export function gearBrokeText(key: string, held = false): string {
+  const i = shopItem(key);
+  const en = i?.label ?? key.replace(/_/g, ' ');
+  const ko = i?.nameKo ?? en;
+  const s = say(held ? { en: WORLD_STRINGS_EN.gearBrokenHeld(en), ko: WORLD_STRINGS_KO.gearBrokenHeld(ko) } : { en: WORLD_STRINGS_EN.gearBroke(en), ko: WORLD_STRINGS_KO.gearBroke(ko) });
+  // the Korean help on a line of its own, like the gauge notices (frame useGauges noticeLine): a dot join runs under
+  // the build hint on the left
+  return s.help ? `${s.text}
+${s.help}` : s.text;
+}
+
 /** The teacher's name for an English line: "Ms. Kim" as typed; "김 선생님" becomes "Teacher 김"; none is null. */
 export function teacherNameEn(name: string | null | undefined): string | null {
   const n = (name ?? '').normalize('NFC').replace(/\s+/g, ' ').trim();
@@ -671,6 +690,14 @@ export function teacherNameEn(name: string | null | undefined): string | null {
 
 /** Data (a showroom title the server keeps), never a screen line: no help text mixed in. */
 export const SHOWROOM_DEFAULT_TITLE = WORLD_STRINGS_EN.showroomDefault;
+
+/** 이/가 by whether the last Hangul syllable has a final consonant (받침). Non-Hangul endings fall back to 이(가). */
+export function subjectParticle(word: string): string {
+  const last = word.trim().slice(-1);
+  const code = last.charCodeAt(0) - 0xac00;
+  if (code < 0 || code > 11171) return '이(가)';
+  return code % 28 === 0 ? '가' : '이';
+}
 
 /** 을/를 by whether the last Hangul syllable has a final consonant (받침). Non-Hangul endings fall back to 을(를). */
 export function objectParticle(word: string): string {

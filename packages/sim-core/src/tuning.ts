@@ -305,6 +305,44 @@ export const TUNING = {
       bestHit: 7
     }
   },
+  /**
+   * R3227 wear (docs/03 D3 수리(비복습 내구도), D9): a weapon or tool in hand loses durability with every use (a swing that
+   * lands, a shot, a block it breaks). `items.durability` is the percent left (100 new; the server row is the truth).
+   * `uses` = uses from new to broken, by shop item key: one use takes full / uses. At brokenAt or under the thing is
+   * broken: it stays in the bag (nothing is lost, docs/03 D9) but hits and breaks like a bare hand until repaired.
+   * Wooden things last the shortest, diamond and the drill the longest (no number in the spec: wooden ~60 like a first
+   * tool, iron ~250, diamond ~1500, between them the rest by price). The client gathers uses and sends them in one
+   * request (flushUses or flushMs, whichever first, and when the window hides); the server caps a request and a minute.
+   * The coin repair costs TUNING.economy.repairNonReviewPct of the list price for a fully broken thing (less as worn).
+   */
+  wear: {
+    full: 100,
+    brokenAt: 0,
+    /** the bag's bar turns to the warning colour at or under this percent */
+    lowAt: 25,
+    /**
+     * the stored percent keeps `decimals` places, and what is left under `snapUse` of one use counts as broken: the
+     * rounding of many requests never makes a thing break a use late (local run 12-06: 30+20 uses left 16.667 = 11 more)
+     */
+    decimals: 6,
+    snapUse: 0.5,
+    uses: {
+      sword: 60,
+      wood_sword: 60,
+      iron_sword: 250,
+      diamond_sword: 1500,
+      bow: 200,
+      slingshot: 120,
+      wand: 300,
+      pickaxe: 60,
+      iron_pickaxe: 250,
+      drill: 1000,
+      axe: 120,
+      shovel: 120
+    } as Record<string, number>,
+    client: { flushUses: 30, flushMs: 30_000, noticeMs: 4000, noticeRepeatMs: 1500 },
+    serverCaps: { usesPerRequest: 60, usesPerMin: 240 }
+  },
   trade: {
     feeRateByStars: { 1: 0.1, 2: 0.05, 3: 0 } as Record<1 | 2 | 3, number>
   },

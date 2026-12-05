@@ -68,7 +68,7 @@ export interface WorldStats {
   /** building on my plot (headless checks): mode, carried stacks, sync queue, current aim, last room check */
   build?: Record<string, unknown>;
   /** R3227 combat (docs/03 D9): enemies near, kills, swings, shots, hurts, the weapon in hand, guard, dizzy, ammo left */
-  combat?: { alive: number; kinds: string[]; kills: number; swings: number; shots: number; hurts: number; skills: number; spawned: number; weapon: string; guarding: boolean; dizzy: boolean; arrows: number; pebbles: number };
+  combat?: { alive: number; kinds: string[]; kills: number; swings: number; shots: number; hurts: number; skills: number; spawned: number; weapon: string; guarding: boolean; dizzy: boolean; arrows: number; pebbles: number; held?: string | null; broken?: string[]; wears?: number };
   /**
    * Talking to NPCs (R2625 real-play check): the NPC E would talk to, the goal NPC (errand step), whether the talk prompt
    * shows, NPCs talked to in this visit, talks opened by E / the talk button and by a click or tap.
@@ -214,7 +214,7 @@ export interface WorldHandle {
   /** walking speed multiplier (0.3..1) and whether running is allowed (G01 low gauges, docs/03 D1) */
   setMove?(mult: number, canRun: boolean): void;
   /** a one-off line over the hotbar (same place as the slot caption) */
-  notice?(text: string): void;
+  notice?(text: string, ms?: number): void;
   /**
    * Map read-out for the map screen (docs/08 G06): sectors (one town sector until world generation lands, then the
    * 3 x 3 sectors), the walkable places, and where the player stands. World coordinates in metres.
@@ -236,6 +236,13 @@ export interface WorldHandle {
   dizzy?(sec: number): void;
   castSkill?(text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean };
   attackNow?(): void;
+  /**
+   * R3227 wear (docs/03 D3 수리(비복습 내구도)): `onWear` hears one use of the weapon or tool in hand (a swing that lands,
+   * a shot, a block broken by hand) — the frame gathers them into one `POST /v1/items/wear`. `setBroken`: the carried
+   * keys that are broken (worn to 0): in hand they hit and break like an empty hand until repaired.
+   */
+  onWear?(cb: (itemKey: string) => void): () => void;
+  setBroken?(keys: ReadonlyArray<string>): void;
   /** Headless tools only (?shots=1): put an enemy in front of the child, list them, clear them, set the hour. */
   debugCombat?: { spawn(kind: string, dx?: number, dz?: number): boolean; clear(): void; enemies(): Array<{ id: string; kind: string; hp: number; x: number; y: number; z: number }>; hour(h: number): void };
   /** Headless screenshot tools only: stand at (x, z), look along yaw (first person pitch 0.3 = level), at an hour. */

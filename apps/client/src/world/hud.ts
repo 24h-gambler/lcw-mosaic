@@ -6,6 +6,7 @@
 import { COLOR_TOKENS as C, MOTION_TOKENS as M, SHAPE_TOKENS as S, TYPOGRAPHY_TOKENS as T } from '@lcw/ui';
 import { WORLD_STRINGS as W, itemGotText, itemTitle, itemTitleBi, controlsDesktopBi, controlsDesktopFor, DEFAULT_KEY_HINTS, worldSay, type KeyHintLabels } from './strings.js';
 import { onLearnLang } from './lang.js';
+import { wearKeyOf } from '@lcw/sim-core';
 import { bandOf, clockLabel, isNight, placeBi, type BandId } from '../frame/status.js';
 import { HUD_PART_EVENT, coverHits } from './cover.js';
 import { refillOf } from '../frame/gauges.js';
@@ -238,6 +239,32 @@ export function itemIconDataUrl(key: string): string {
       px(6, 11, 1, 1, '#4a3322');
     }
     if (/apple/.test(key)) px(8, 2, 1, 3, '#3dbe6b');
+  } else if (wearKeyOf(key)) {
+    // R3227: a weapon or tool reads as one in the hotbar (it was the gift box), its head in the material's colour
+    const head = /diamond/.test(key) ? '#5fd3e6' : /iron|drill/.test(key) ? '#c9ced6' : /wood|bow|slingshot/.test(key) ? '#c98a4a' : /wand/.test(key) ? '#b18cff' : '#c9ced6';
+    const ink = '#1b1f2a';
+    const grip = '#8a5a2b';
+    if (/bow|slingshot/.test(key)) {
+      for (let i = 0; i < 10; i++) px(4 + Math.round(Math.sin((i / 9) * Math.PI) * 5), 3 + i, 2, 1, head);
+      px(5, 3, 1, 10, '#ffffff');
+      px(9, 7, 2, 2, grip);
+    } else if (/pickaxe|drill|axe|shovel/.test(key)) {
+      for (let i = 0; i < 9; i++) px(3 + i, 12 - i, 2, 2, grip);
+      if (/shovel/.test(key)) px(10, 2, 4, 4, head);
+      else if (/axe/.test(key) && !/pickaxe/.test(key)) px(9, 2, 4, 5, head);
+      else {
+        px(6, 2, 8, 2, head);
+        px(5, 3, 1, 2, ink);
+        px(14, 3, 1, 2, ink);
+      }
+    } else {
+      // swords and the wand: a blade (or a rod) on a diagonal with a hilt
+      for (let i = 0; i < 9; i++) px(5 + i, 9 - i, 2, 2, head);
+      px(3, 9, 5, 2, ink);
+      px(2, 12, 3, 2, grip);
+      px(4, 11, 2, 2, grip);
+      if (/wand/.test(key)) px(12, 1, 3, 3, '#ffc53d');
+    }
   } else {
     px(2, 5, 12, 10, '#1b1f2a');
     px(3, 6, 10, 8, '#ff6b4a');

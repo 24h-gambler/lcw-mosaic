@@ -81,5 +81,15 @@ export const SHOP_STRINGS = {
   craftNeed: b('Need more', '더 필요해요'),
   craftOwned: b('You have it', '이미 있어요'),
   craftMade: b('Made!', '만들었어요!'),
-  craftGather: b('Gather logs, stone and sand past the town (and look in old chests).', '마을 밖에서 통나무·돌·모래를 모아요 (낡은 상자도 열어 봐요).')
+  craftGather: b('Gather logs, stone and sand past the town (and look in old chests).', '마을 밖에서 통나무·돌·모래를 모아요 (낡은 상자도 열어 봐요).'),
+  // R3227 coin repair of a worn weapon or tool (docs/03 D3 수리(비복습 내구도), D9 회화 접점)
+  durability: b('Durability', '내구도'),
+  wornOut: b('Worn out', '망가짐'),
+  repairBtn: b('Fix', '고치기'),
+  repairTitle: b('Fix it', '고치기'),
+  repairHint: b('Things wear out as you use them. Worn out, they are as weak as a bare hand. Fix it with coins — say it in English and pay less (3 stars is half).', '쓸수록 닳아요. 망가지면 맨손처럼 약해요. 코인으로 고쳐요 — 영어로 말하면 더 싸요(별 3개면 반값).'),
+  repairNow: b('Fix now', '바로 고치기'),
+  repairOrSay: b('Or say one of these:', '아니면 이 중 하나를 말해요:'),
+  repairDone: b('Fixed! As good as new.', '고쳤어요! 새것처럼 튼튼해요.'),
+  repairNothing: b('It is not worn. Nothing to fix.', '닳지 않았어요. 고칠 게 없어요.')
 } as const;

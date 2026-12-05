@@ -82,8 +82,8 @@ describe('room client arena frames (R3227 docs/19 §10)', () => {
     const j = core.join({ id: 'me', key: 'kid-1', name: 'Juno', role: 'player' }, 0);
     core.join({ id: 'you', key: 'kid-2', name: 'Mint', role: 'player' }, 0);
     ws.frame(j.ok ? j.hello : '');
-    expect(log).toContainEqual({ mode: 'on' });
-    expect(log).toContainEqual({ arena: expect.objectContaining({ ph: 'idle', rule: 'team' }) });
+    expect(log).toContainEqual({ mode: 'arena_only' });
+    expect(log).toContainEqual({ arena: expect.objectContaining({ ph: 'idle', rule: 'talk' }) });
     // what the lobby sends is what the room reads
     expect(c.arena({ a: 'lobby' })).toBe(true);
     expect(c.arena({ a: 'rule', r: 'flag' })).toBe(true);

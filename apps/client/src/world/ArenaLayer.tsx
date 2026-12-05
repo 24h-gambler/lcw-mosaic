@@ -133,11 +133,11 @@ export function ArenaLayer({ world, auth, hidden, fetchImpl }: ArenaLayerProps):
       hidden={hidden}
       hasToken={!!auth.token}
       trophies={trophies}
-      act={(a) => act(a) ?? false}
-      setMode={(m) => setMode(m) ?? false}
+      act={(a) => world.arenaAct?.(a) ?? false}
+      setMode={(m) => world.setRoomPvpMode?.(m) ?? false}
       onOpen={() => setOpen(true)}
       onClose={() => {
-        if (!read.mine?.[3] && view?.ph !== 'round') act({ a: 'leave' });
+        if (!read.mine?.[3] && view?.ph !== 'round') world.arenaAct?.({ a: 'leave' });
         setOpen(false);
       }}
     />
@@ -166,11 +166,18 @@ export function ArenaScreen({ st, now, near, open, hidden, hasToken, trophies, a
   const read = arenaRead(view, me, now, st.skewMs);
   const inRound = read.team !== null && (view?.ph === 'count' || view?.ph === 'round' || view?.ph === 'done');
   const close = onClose;
+  const coarse = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const strip = inRound && view ? <ArenaStrip view={view} team={read.team!} hp={st.hp} leftMs={read.leftMs} startsInS={read.startsInS} /> : null;
   const gateBtn =
     near && !open && !hidden ? (
       <button type="button" data-testid="arena-gate" onClick={onOpen} style={{ ...btn(true), position: 'absolute', left: '50%', bottom: 'calc(var(--lcw-hud-stack, 120px) + 16px)', transform: 'translateX(-50%)', pointerEvents: 'auto', fontSize: T.scale.body.sizePx }}>
         🏟️ {AR.gateOpen}
+        {/* with the mouse held by the world (pointer lock) the button cannot be clicked: E opens the lobby too */}
+        {coarse ? null : (
+          <span aria-hidden="true" style={{ marginLeft: SP[1], padding: `0 ${SP[1]}px`, border: `${S.borderWidthPx}px solid ${C['ink-900']}`, borderRadius: S.radiusButtonPx, background: C['paper-0'], fontSize: T.scale.micro.sizePx }}>
+            E
+          </span>
+        )}
       </button>
     ) : null;
   if (!open || hidden) return strip || gateBtn ? <>{strip}{gateBtn}</> : null;
@@ -273,7 +280,7 @@ export function ArenaStrip({ view, team, hp, leftMs, startsInS }: { view: ArenaV
   const res = view.ph === 'done' ? view.res : null;
   const line = res
     ? res.win === 'a' || res.win === 'b'
-      ? `${AR.win(teamName(res.win))}${res.win === team && res.tro > 0 ? ` · ${AR.gotTrophies(res.tro)}` : ''}`
+      ? `${AR.win(res.win)}${res.win === team && res.tro > 0 ? ` · ${AR.gotTrophies(res.tro)}` : ''}`
       : res.win === 'draw'
         ? AR.draw
         : AR.stopped

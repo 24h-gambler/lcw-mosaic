@@ -8,7 +8,7 @@ import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, A
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { arenaBase, arenaSkillReach, type ArenaTeam, type ArenaView, type PvpMode } from '@lcw/sim-core';
 import { ArenaProps } from './arena-props.js';
-import { ARENA_STRINGS as AR, ruleName, teamName } from './arena-strings.js';
+import { ARENA_STRINGS as AR } from './arena-strings.js';
 import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
@@ -1177,7 +1177,8 @@ ${line(s.help)}` : line(s.text), 4000);
     const b = arenaBase(team);
     const i = Math.max(0, arenaView?.ps.filter((p) => p[2] === team).findIndex((p) => p[0] === myRoomId) ?? 0);
     const z = b.z + ((i % 4) - 1.5) * 1.6;
-    const x = b.x + (team === 'a' ? -1.5 : 1.5);
+    // a step inside the base, toward the field (the gate stays behind team a, out of its reach)
+    const x = b.x + (team === 'a' ? 1.5 : -1.5);
     body.x = x;
     body.z = z;
     body.y = standHeight(world, x, z);
@@ -1216,17 +1217,17 @@ ${line(s.help)}` : line(s.text), 4000);
       if (mine) arenaHp = mine[4];
       if (view.ph === 'round' && before?.ph !== 'round') {
         arenaWarp(team);
-        hud.notice(AR.roundGo(ruleName(view.rule)), 3000);
+        hud.notice(AR.roundGo(view.rule), 3000);
       }
       if (view.ph === 'round' && before?.ph === 'round') {
         for (const t of ['a', 'b'] as const) {
-          if (view.fl[t] && !before.fl[t]) hud.notice(AR.flagTaken(teamName(t)), 2500);
-          else if (!view.fl[t] && before.fl[t]) hud.notice(view.sc[0] + view.sc[1] > before.sc[0] + before.sc[1] ? AR.point(teamName(t === 'a' ? 'b' : 'a')) : AR.flagHome(teamName(t)), 2500);
+          if (view.fl[t] && !before.fl[t]) hud.notice(AR.flagTaken(t), 2500);
+          else if (!view.fl[t] && before.fl[t]) hud.notice(view.sc[0] + view.sc[1] > before.sc[0] + before.sc[1] ? AR.point(t === 'a' ? 'b' : 'a') : AR.flagHome(t), 2500);
         }
       }
       if (view.ph === 'done' && before?.ph === 'round' && view.res) {
         const w = view.res.win;
-        hud.notice(w === 'a' || w === 'b' ? AR.win(teamName(w)) : w === 'draw' ? AR.draw : AR.stopped, 5000);
+        hud.notice(w === 'a' || w === 'b' ? AR.win(w) : w === 'draw' ? AR.draw : AR.stopped, 5000);
       }
     }
     if (!view || view.ph !== 'round') arenaHp = TUNING.arena.maxHp;
@@ -2853,7 +2854,9 @@ ${line(s.help)}` : line(s.text), 4000);
         arenaProps.setFlag(t, !id ? null : id === myRoomId ? { x: body.x, y: body.y, z: body.z } : peers.posOf(id));
       }
     }
-    const nearGate = !lessonMode && Math.hypot(body.x - TUNING.arena.gate.x, body.z - TUNING.arena.gate.z) <= TUNING.arena.gate.reachM;
+    // the gate is the way into the lobby: a player in a round (count, round, result) is not offered it
+    const playing = arenaView !== null && arenaView.ph !== 'idle' && arenaView.ph !== 'lobby' && arenaTeamOf(myRoomId) !== null;
+    const nearGate = !lessonMode && !playing && Math.hypot(body.x - TUNING.arena.gate.x, body.z - TUNING.arena.gate.z) <= TUNING.arena.gate.reachM;
     if (nearGate !== arenaGateNear) {
       arenaGateNear = nearGate;
       for (const cb of gateListeners) cb({ near: nearGate, open: false });

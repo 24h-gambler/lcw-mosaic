@@ -5,13 +5,21 @@
  */
 import { biTable, joinHelp } from './strings.js';
 
+type Team = 'a' | 'b';
+type Rule = 'team' | 'flag' | 'talk';
+const TEAM_EN: Record<Team, string> = { a: 'Sun team', b: 'Sky team' };
+const TEAM_KO: Record<Team, string> = { a: '해 팀', b: '하늘 팀' };
+const RULE_EN: Record<Rule, string> = { team: 'Team battle', flag: 'Capture the flag', talk: 'Talk battle' };
+const RULE_KO: Record<Rule, string> = { team: '팀전', flag: '깃발 뺏기', talk: '말로만 싸우기' };
+
+// lines that name a team or a rule take its key, so each language says its own name once (biTable joins the two)
 const EN = {
   title: 'Arena',
   gate: 'Arena',
   gateOpen: 'Open the arena',
   close: 'Close',
   rules: 'Rules',
-  rule: { team: 'Team battle', flag: 'Capture the flag', talk: 'Talk battle' } as Record<'team' | 'flag' | 'talk', string>,
+  rule: RULE_EN,
   ruleHelp: {
     team: 'Knock a player of the other team down: one point.',
     flag: "Take the other team's flag and bring it to your base.",
@@ -19,7 +27,7 @@ const EN = {
   } as Record<'team' | 'flag' | 'talk', string>,
   roundLen: (min: number) => `${min} minutes a round · hits count half · a fall costs nothing`,
   teams: 'Teams',
-  team: { a: 'Sun team', b: 'Sky team' } as Record<'a' | 'b', string>,
+  team: TEAM_EN,
   waiting: 'In the arena',
   nobody: 'Nobody is here yet. Ask a friend to come!',
   ready: 'Ready',
@@ -36,7 +44,7 @@ const EN = {
   trophies: 'Trophies',
   trophiesN: (n: number) => `🏆 ${n}`,
   you: 'you',
-  win: (team: string) => `${team} wins!`,
+  win: (t: Team) => `${TEAM_EN[t]} wins!`,
   draw: 'A draw!',
   stopped: 'The round stopped (a team left)',
   gotTrophies: (n: number) => `+${n} trophies`,
@@ -45,10 +53,10 @@ const EN = {
   inRoundOther: 'A round is on: only the players can fight',
   pvpArenaOnly: 'Play fighting is only in the arena now',
   fell: 'You fell! Back at your base (nothing lost)',
-  roundGo: (rule: string) => `${rule}: go!`,
-  flagTaken: (team: string) => `${team} flag taken!`,
-  flagHome: (team: string) => `${team} flag is home`,
-  point: (team: string) => `Point for ${team}!`,
+  roundGo: (r: Rule) => `${RULE_EN[r]}: go!`,
+  flagTaken: (t: Team) => `${TEAM_EN[t]} flag taken!`,
+  flagHome: (t: Team) => `${TEAM_EN[t]} flag is home`,
+  point: (t: Team) => `Point for the ${TEAM_EN[t]}!`,
   hearts: 'Arena health'
 };
 
@@ -58,7 +66,7 @@ const KO: { [K in keyof typeof EN]?: (typeof EN)[K] } = {
   gateOpen: '아레나 대기실 열기',
   close: '닫기',
   rules: '규칙',
-  rule: { team: '팀전', flag: '깃발 뺏기', talk: '말로만 싸우기' },
+  rule: RULE_KO,
   ruleHelp: {
     team: '다른 팀 친구를 쓰러뜨리면 1점',
     flag: '다른 팀 깃발을 가져와 우리 기지에 놓으면 1점',
@@ -66,7 +74,7 @@ const KO: { [K in keyof typeof EN]?: (typeof EN)[K] } = {
   },
   roundLen: (min: number) => `한 판 ${min}분 · 친구끼리는 피해 절반 · 쓰러져도 잃는 것 없음`,
   teams: '팀',
-  team: { a: '해 팀', b: '하늘 팀' },
+  team: TEAM_KO,
   waiting: '대기실에 있는 친구',
   nobody: '아직 아무도 없어요. 친구를 불러 보세요!',
   ready: '준비 완료',
@@ -82,7 +90,7 @@ const KO: { [K in keyof typeof EN]?: (typeof EN)[K] } = {
   pvpOffNote: '때리기 놀이가 꺼져 있어서 경기를 시작할 수 없어요.',
   trophies: '트로피',
   you: '나',
-  win: (team: string) => `${team} 승리!`,
+  win: (t: Team) => `${TEAM_KO[t]} 승리!`,
   draw: '비겼어요!',
   stopped: '한 팀이 나가서 경기가 멈췄어요',
   gotTrophies: (n: number) => `트로피 +${n}`,
@@ -90,10 +98,10 @@ const KO: { [K in keyof typeof EN]?: (typeof EN)[K] } = {
   inRoundOther: '경기 중이에요: 선수끼리만 싸울 수 있어요',
   pvpArenaOnly: '지금은 아레나에서만 때릴 수 있어요',
   fell: '쓰러졌어요! 우리 기지에서 다시 시작해요 (잃은 것 없음)',
-  roundGo: (rule: string) => `${rule} 시작!`,
-  flagTaken: (team: string) => `${team} 깃발을 가져갔어요!`,
-  flagHome: (team: string) => `${team} 깃발이 돌아왔어요`,
-  point: (team: string) => `${team} 1점!`,
+  roundGo: (r: Rule) => `${RULE_KO[r]} 시작!`,
+  flagTaken: (t: Team) => `${TEAM_KO[t]} 깃발을 가져갔어요!`,
+  flagHome: (t: Team) => `${TEAM_KO[t]} 깃발이 돌아왔어요`,
+  point: (t: Team) => `${TEAM_KO[t]} 1점!`,
   hearts: '아레나 체력'
 };
 

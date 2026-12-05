@@ -175,10 +175,44 @@ describe('G13 arena lobby (docs/08 8.6: teams, rules, ready)', () => {
     expect(html).toContain('1 ☁');
     expect(html).toContain('♥♥♥♥♥♥♡');
     const done = renderToStaticMarkup(<ArenaStrip view={{ ...v, ph: 'done', res: { win: 'a', sc: [2, 1], tro: 3 } }} team="a" hp={20} leftMs={0} startsInS={0} />);
-    expect(done).toContain(ARENA_STRINGS_EN.win(ARENA_STRINGS_EN.team.a));
+    expect(done).toContain(ARENA_STRINGS_EN.win('a'));
+    expect(done).not.toContain('Sun team · 해 팀 wins');
     expect(done).toContain(ARENA_STRINGS_EN.gotTrophies(3));
     expect(clockText(180_000)).toBe('3:00');
     expect(clockText(-5)).toBe('0:00');
+  });
+
+  it('the lobby buttons ask the room: rule, ready, setting, close (the screen decides nothing itself)', () => {
+    // ArenaScreen has no hooks: walk the element tree it returns and press the buttons by their test ids
+    const find = (n: unknown, id: string): { onClick?: () => void; disabled?: boolean } | null => {
+      if (!n || typeof n !== 'object') return null;
+      if (Array.isArray(n)) {
+        for (const c of n) {
+          const f = find(c, id);
+          if (f) return f;
+        }
+        return null;
+      }
+      const el = n as { type?: unknown; props?: Record<string, unknown> };
+      if (typeof el.type === 'function') return find((el.type as (p: unknown) => unknown)(el.props), id);
+      if (el.props?.['data-testid'] === id) return el.props as { onClick?: () => void; disabled?: boolean };
+      return find(el.props?.children, id);
+    };
+    const acts: unknown[] = [];
+    const modes: unknown[] = [];
+    let closed = 0;
+    const tree = ArenaScreen({ st: state({ view: view({ ps: [['me', 'Juno', '', 0, 20, 0]] }) }), now: 0, near: false, open: true, hidden: false, hasToken: true, trophies: null, act: (a) => (acts.push(a), true), setMode: (m) => (modes.push(m), true), onOpen: () => undefined, onClose: () => closed++ });
+    find(tree, 'arena-rule-flag')!.onClick!();
+    find(tree, 'arena-ready')!.onClick!();
+    find(tree, 'arena-pvp-arena_only')!.onClick!();
+    find(tree, 'arena-close')!.onClick!();
+    expect(acts).toEqual([{ a: 'rule', r: 'flag' }, { a: 'ready', on: true }]);
+    expect(modes).toEqual(['arena_only']);
+    expect(closed).toBe(1);
+    // during a round the rules and the setting are locked
+    const round = ArenaScreen({ st: state({ view: view({ ph: 'round', ps: [['me', 'Juno', 'a', 1, 20, 0]] }) }), now: 0, near: false, open: true, hidden: false, hasToken: true, trophies: null, act: () => true, setMode: () => true, onOpen: () => undefined, onClose: () => undefined });
+    expect(find(round, 'arena-rule-team')!.disabled).toBe(true);
+    expect(find(round, 'arena-pvp-off')!.disabled).toBe(true);
   });
 
   it('trophies are read from the server with the child token (never computed on screen)', async () => {

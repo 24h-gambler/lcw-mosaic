@@ -2660,7 +2660,7 @@ ${line(s.help)}` : line(s.text), 4000);
     buddy?.update(dt, body.x, body.y, body.z, viewYaw(), (x, z, fromY) => standHeight(world, x, z, fromY));
     weather?.update(dt, camera.position);
     chunkMats.sync(sky);
-    chunks.update(body.x, body.z, viewChunks);
+    chunks.update(body.x, body.z, viewChunks, 4, body.y);
     updateCamera(dt);
     // R3227: how high the body and the eye rose in the last jump (read by the real-play check; it samples a few times a
     // second, a jump lasts well under a second, so the peak has to be kept here)

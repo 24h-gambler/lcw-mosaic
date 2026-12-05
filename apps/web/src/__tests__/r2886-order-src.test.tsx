@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { EXTRA_SEAT_PRICES_KRW, PLAN_PRICES_KRW } from '@lcw/quota';
 import { CheckoutSection, amountOf, pickOf } from '../site/Checkout.js';
-import { SRC_RE, eventPayload, srcOf } from '../site/track.js';
+import { SRC_RE, currentSrc, eventPayload, rememberSrc, srcOf } from '../site/track.js';
 
 const cfg = { mode: 'test' as const, plans: PLAN_PRICES_KRW, extra_seat: EXTRA_SEAT_PRICES_KRW, extra_seats_max: 6 };
 
@@ -30,6 +30,26 @@ describe('R2886 campaign key from the landing link', () => {
       src: 'reel:lcw-parent-price-1'
     });
     expect(JSON.parse(eventPayload('pricing_view', '/pricing', 'Bad Key!'))).toEqual({ event: 'pricing_view', path: '/pricing' });
+  });
+});
+
+describe('R3227 the campaign key stays for the whole visit', () => {
+  it('rememberSrc on the landing page keeps the key after the visitor walks to /pricing (no event fired on the way)', () => {
+    const store = new Map<string, string>();
+    const w = {
+      location: { search: '?utm_source=reel&utm_campaign=lcw-parent-price-1' },
+      sessionStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) }
+    };
+    const g = globalThis as unknown as { window?: unknown };
+    const before = g.window;
+    g.window = w;
+    try {
+      rememberSrc();
+      w.location.search = '';
+      expect(currentSrc()).toBe('reel:lcw-parent-price-1');
+    } finally {
+      g.window = before;
+    }
   });
 });
 

@@ -371,3 +371,69 @@ describe('R3227 a child can walk into a dungeon: down the stair, through the roo
     expect(kinds.length).toBeGreaterThan(0);
   });
 });
+
+describe('R3227 review: the shell answers "not yet" from the server (band not reached, too fast, the net)', () => {
+  type R = { ok: true; data: any } | { ok: false; error: string; code?: string; status?: number; retryMs?: number };
+  const mk = (killScript: R[], bandScript: Record<string, R[]> = {}) => {
+    const calls: string[] = [];
+    const slept: number[] = [];
+    const api = {
+      kill: async (enemy: string, rid: string) => {
+        calls.push(`kill:${enemy}:${rid}`);
+        return (killScript.shift() ?? { ok: false, error: 'server' }) as any;
+      },
+      band: async (band: string, y: number) => {
+        calls.push(`band:${band}:${y}`);
+        return ((bandScript[band] ?? []).shift() ?? { ok: true, data: { ok: true, band, first: true } }) as any;
+      }
+    };
+    const env = { sleep: async (ms: number) => void slept.push(ms), known: new Map([['sky_island', 130], ['space_station', 420], ['deep_space', 650]]) };
+    return { api, env, calls, slept };
+  };
+  const paid = (n: number): R => ({ ok: true, data: { ok: true, enemy: 'x', paid: n, drop: 'shard_piece', coins_total: 500 } });
+
+  it('band_not_reached on a kill: report the band (and the one before it when asked), then send the same kill again', async () => {
+    const { claimKill } = await import('../frame/combat-claims.js');
+    const t = mk(
+      [{ ok: false, error: 'closed', code: 'band_not_reached', status: 409 }, paid(150)],
+      { deep_space: [{ ok: false, error: 'closed', code: 'band_needs', status: 409 }], space_station: [{ ok: false, error: 'closed', code: 'band_needs', status: 409 }] }
+    );
+    const r = await claimKill(t.api, t.env, 'void_fragment', 'req-1');
+    expect(r?.paid).toBe(150);
+    // the void asks for the station, the station for the sky island: all three told, in order, then the kill again with the same id
+    expect(t.calls).toEqual(['kill:void_fragment:req-1', 'band:deep_space:650', 'band:space_station:420', 'band:sky_island:130', 'band:space_station:420', 'band:deep_space:650', 'kill:void_fragment:req-1']);
+  });
+
+  it('too fast (429): waits as long as the server asks, sends the same request id again, and is paid once', async () => {
+    const { claimKill } = await import('../frame/combat-claims.js');
+    const t = mk([{ ok: false, error: 'server', code: 'too_fast', status: 429, retryMs: 500 }, { ok: false, error: 'server', code: 'too_fast', status: 429, retryMs: 500 }, paid(8)]);
+    const r = await claimKill(t.api, t.env, 'bat', 'req-bat');
+    expect(r?.paid).toBe(8);
+    expect(t.slept).toEqual([550, 550]);
+    expect(t.calls.filter((c) => c.startsWith('kill:'))).toEqual(['kill:bat:req-bat', 'kill:bat:req-bat', 'kill:bat:req-bat']);
+  });
+
+  it('a band that is not in the book yet because the net failed is told again; one that can never open gives up', async () => {
+    const { claimKill, ensureBand } = await import('../frame/combat-claims.js');
+    const t = mk([], { sky_island: [{ ok: false, error: 'network' }, { ok: false, error: 'server', status: 500 }, { ok: true, data: { ok: true, band: 'sky_island', first: true } }] });
+    expect(await ensureBand(t.api, t.env, 'sky_island')).toBe(true);
+    expect(t.calls).toEqual(['band:sky_island:130', 'band:sky_island:130', 'band:sky_island:130']);
+    expect(t.slept.length).toBe(2);
+    // a band the child never stood in cannot be claimed by name; the kill is dropped, not looped
+    const t2 = mk([{ ok: false, error: 'closed', code: 'band_not_reached', status: 409 }]);
+    t2.env.known.delete('deep_space');
+    expect(await claimKill(t2.api, t2.env, 'void_fragment', 'req-2')).toBeNull();
+    expect(t2.calls).toEqual(['kill:void_fragment:req-2']);
+    // too_soon on a band is waited out
+    const t3 = mk([], { space_station: [{ ok: false, error: 'server', code: 'too_soon', status: 429, retryMs: 20000 }] });
+    expect(await ensureBand(t3.api, t3.env, 'space_station')).toBe(true);
+    expect(t3.slept).toEqual([20050]);
+  });
+
+  it('a refused kill that waiting cannot fix (no seat, unknown enemy) is not sent again', async () => {
+    const { claimKill } = await import('../frame/combat-claims.js');
+    const t = mk([{ ok: false, error: 'not_found', code: 'unknown_enemy', status: 404 }]);
+    expect(await claimKill(t.api, t.env, 'slime', 'req-3')).toBeNull();
+    expect(t.calls).toHaveLength(1);
+  });
+});

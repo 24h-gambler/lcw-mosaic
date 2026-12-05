@@ -302,7 +302,11 @@ export const TUNING = {
       perKindDaily: { slime: 30, bat: 24, scorpion: 12, ice_golem: 8, lava_spirit: 5, cloud_jellyfish: 10, broken_drone: 6, void_fragment: 3 } as Record<string, number>,
       /** fewest hits of the best sword (7) the kind needs, times one swing of the sword (ms): a kill sooner than that after the last is not plausible */
       swingMs: 500,
-      bestHit: 7
+      bestHit: 7,
+      /** the fastest a child can change height (m/s): the elevator's ladder is 4.2, a jetpack-less fall faster; the server waits for the distance between two band stops at this speed */
+      travelMps: 8,
+      /** a band opens only after the band before it on the way (surface -> sky island -> station -> deep space; mine -> deep core) */
+      bandPrereq: { sky_island: null, space_station: 'sky_island', deep_space: 'space_station', mine: null, deep_core: 'mine' } as Record<string, string | null>
     }
   },
   trade: {

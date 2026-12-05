@@ -230,6 +230,43 @@ export function enqueueTestSessionCard(sql: SqliteExecutor, lessonId: string, pl
   return enqueueCard(sql, card, nowMs) ? ref : null;
 }
 
+/**
+ * R3227 (Dan 12-05 "유저 결제 화면이나 진행이 불가"): an online order the operator must act on — a bank transfer to watch
+ * for, or a card payment with no seat opened yet. Without this card the order sat in /seats until someone looked, and the
+ * payer could not go on. Numbers only (plan, term, won, whether a child is bound): no name or contact on the hub.
+ */
+export interface BillingOrderNotice {
+  order_id: string;
+  plan: 'solo' | 'duo' | 'extra';
+  term: 'month' | 'year';
+  seats: number | null;
+  amount_krw: number;
+  status: 'transfer_wait' | 'paid';
+  child_bound: boolean;
+}
+export const BILLING_ORDER_IMPORTANCE = 2;
+export function billingOrderCard(n: BillingOrderNotice, origin: string): OpsCard {
+  const plan = n.plan === 'extra' ? `좌석 추가 ${n.seats ?? 1}석` : n.plan === 'duo' ? 'Duo' : 'Solo';
+  const term = n.term === 'year' ? '1년' : '1개월';
+  const won = `${n.amount_krw.toLocaleString('ko-KR')}원`;
+  const no = n.order_id.slice(-6).toUpperCase();
+  const waiting = n.status === 'transfer_wait';
+  return {
+    source: OPS_CARD_SOURCE,
+    ref: `${OPS_CARD_SOURCE}:lcw:order:${n.order_id}`,
+    title: waiting ? `💳 LCW 주문 · ${plan} ${term} ${won} · 입금 계좌 보내기` : `💳 LCW 결제 완료 · ${plan} ${term} ${won} · 좌석 열기`,
+    body: [
+      `주문 번호 ${no} · ${n.child_bound ? '아이 기기에 묶인 주문' : '아이 기기 연결 전 주문'}.`,
+      waiting
+        ? '보호자에게 입금 계좌를 보내고, 입금이 오면 좌석 화면의 온라인 주문에서 좌석을 열어 주세요. 이름·연락처는 좌석 화면에 있어요.'
+        : '카드 결제는 끝났고 좌석은 아직 열리지 않았어요(Duo·좌석 추가·연결 전). 좌석 화면의 온라인 주문에서 열어 주세요.'
+    ].join('\n'),
+    importance: BILLING_ORDER_IMPORTANCE,
+    actions: [{ type: 'open', url: `${origin}/seats`, label: '좌석 화면 열기' }, { type: 'dismiss' }],
+    keep: 'until_acted'
+  };
+}
+
 /** A lesson ended: its summary and the student's record for that day. */
 export function enqueueLessonEnd(sql: SqliteExecutor, lessonId: string, nowMs: number, origin: string): string[] {
   const out: string[] = [];

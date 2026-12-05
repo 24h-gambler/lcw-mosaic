@@ -19,9 +19,9 @@ export const REFUND_RULE = {
   short: '쓰기 전·결제 후 7일 안 환불',
   line: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불돼요. 한 번이라도 쓰기 시작한 뒤에는 환불되지 않아요.',
   firstUse: '아이 기기에서 월드를 열거나 과외 수업에 들어가면 쓰기 시작한 거예요.',
-  legal: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불됩니다. 아이 기기에서 월드를 열거나 과외 수업에 들어가면 쓰기 시작한 것이고, 그 뒤에는 환불되지 않습니다(디지털콘텐츠 제공이 시작된 경우, 전자상거래법 제17조 제2항 제5호). 쓰지 않은 채 7일이 지난 경우는 보호자 화면에서 요청하면 선생님이 직접 확인합니다.',
+  legal: '결제 다음 날부터 7일 안에, 좌석을 쓰기 시작하기 전이면 전액 환불됩니다. 아이 기기에서 월드를 열거나 과외 수업에 들어가면 쓰기 시작한 것이고, 그 뒤에는 환불되지 않습니다(디지털콘텐츠 제공이 시작된 경우, 전자상거래법 제17조 제2항 제5호). 쓰지 않은 채 7일이 지난 경우는 보호자 화면에서 요청하면 LCW 운영팀이 직접 확인합니다.',
   beforeUse: '결제 다음 날부터 7일 안이면 이유를 묻지 않고 전액 환불해요.',
-  unusedLate: '쓰지 않은 채 7일이 지났다면 보호자 화면의 좌석 메뉴에서 요청을 보내 주세요. 선생님이 직접 확인해요.',
+  unusedLate: '쓰지 않은 채 7일이 지났다면 보호자 화면의 좌석 메뉴에서 요청을 보내 주세요. LCW 운영팀이 직접 확인해요.',
   tryFirst: `결제 전에 ${TRY_MIN}분 체험과 친구 초대(${PASS_MIN}분)로 먼저 써 보세요.`
 } as const;
 export const BRAND = 'LCW';
@@ -29,8 +29,9 @@ export const BRAND_LONG = '말하면 생기는 세계';
 
 export const NAV = {
   parents: '학부모',
-  play: '학생',
-  tutoring: '과외',
+  play: '할 수 있는 것',
+  /** R3227: footer only — lessons with a teacher are an extra on top of the world, not the front door. */
+  tutoring: '선생님과 수업(과외)',
   pricing: '요금',
   try: `${TRY_MIN}분 체험`,
   /** R329: the header names the account doors; the try stays a side line (landing hero, footer, world start screen). */
@@ -402,7 +403,7 @@ export const CHECKOUT = {
   year: '연 결제',
   extraTab: '좌석 추가 · 3번째부터',
   extraSeats: '추가할 좌석 수',
-  extraNote: 'Solo·Duo 를 쓰는 가족·친구에게 좌석을 더해요. 좌석마다 월 7,900원(연 59,000원), 전 기능이에요. 선생님이 쓰고 계신 좌석에 붙여 열어 드려요.',
+  extraNote: 'Solo·Duo 를 쓰는 가족·친구에게 좌석을 더해요. 좌석마다 월 7,900원(연 59,000원), 전 기능이에요. 쓰고 계신 Solo·Duo 에 붙여 열어 드려요.',
   fName: '보호자 이름',
   fContact: '연락처 (휴대전화 또는 이메일)',
   total: '결제 금액',
@@ -410,17 +411,22 @@ export const CHECKOUT = {
   agree: '위 환불 조건을 확인했어요',
   // Test mode (no Toss keys yet): a real order paid by bank transfer — say exactly that, so nobody thinks no money is due.
   testBand: '카드 결제 준비 중 — 지금은 계좌이체로 받아요',
-  testBody: '주문을 넣으면 선생님이 입금 계좌를 연락처로 보내 드려요. 입금이 확인되면 좌석을 열어 드립니다. 이 화면에서는 돈이 나가지 않아요.',
+  testBody: '주문을 넣으면 LCW 운영팀이 입금 계좌를 연락처로 바로 보내 드려요. 입금이 확인되면 좌석이 열리고 아이는 이어서 놀 수 있어요. 이 화면에서는 돈이 나가지 않아요.',
   submitTest: '주문 넣기 (계좌이체)',
+  // R3227: the sandbox card run (`?paytest=1`, Toss test keys): the real window and confirm, no money, no seat
+  cardTestBand: '카드 결제 시험 — 실제 돈이 나가지 않아요',
+  cardTestBody: '토스 시험 결제창으로 카드 결제 단계를 끝까지 해 봐요. 시험 결제라 좌석은 열리지 않아요. 실제로 결제하려면 이 주소의 paytest 를 빼고 주문해 주세요.',
+  submitCardTest: '카드 결제 시험하기',
+  doneCardTest: '시험 결제가 끝났어요. 실제 돈은 나가지 않았고 좌석도 열리지 않았어요. 카드 결제가 켜지면 같은 단계로 실제 결제돼요.',
   submitLive: '결제하기',
   sending: '보내는 중…',
   invalid: '이름과 연락처(휴대전화 또는 이메일)를 확인하고, 환불 조건에 체크해 주세요.',
   error: '지금은 주문을 받지 못했어요. 잠시 뒤 다시 해 주세요.',
   tooMany: '주문을 너무 여러 번 보냈어요. 한 시간 뒤 다시 해 주세요.',
-  doneTest: (no: string): string => `주문을 받았어요 (주문 번호 ${no}). 선생님이 입금 계좌를 연락처로 보내 드리고, 입금이 확인되면 좌석을 열어 드려요.`,
+  doneTest: (no: string): string => `주문을 받았어요 (주문 번호 ${no}). LCW 운영팀이 입금 계좌를 연락처로 보내 드리고, 입금이 확인되면 좌석을 열어 드려요.`,
   doneLive: '결제가 끝났어요. 좌석이 열렸어요 — 아이 기기에서 월드를 다시 열면 바로 이어서 놀 수 있어요.',
   doneExtended: '결제가 끝났어요. 이용 중인 좌석이 그만큼 늘어났어요.',
-  donePaid: '결제가 끝났어요. 선생님이 확인하고 좌석을 열어 드려요(두 번째 아이 연결 등).',
+  donePaid: '결제가 끝났어요. LCW 운영팀이 확인하고 좌석을 열어 드려요(두 번째 아이 연결 등).',
   failLive: '결제가 끝나지 않았어요. 카드나 결제 수단을 바꿔 다시 해 주세요.',
   backToWorld: '월드로 돌아가기',
   childBound: '이 기기의 아이 좌석으로 주문해요.'

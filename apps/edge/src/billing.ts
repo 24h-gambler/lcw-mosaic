@@ -10,10 +10,17 @@
  *   key), and on success records the payment. A Solo order bound to a child whose family has a guardian issues the
  *   seat at once through the same rows as the operator's issue button (`issueSeats`, by 'billing'); anything else
  *   (Duo needs the second child, no guardian yet) waits in the operator inbox, already paid.
- * - `test` (no keys — today: the company has no approved Toss shop (MID) for this domain): the page says "시험 모드 —
- *   실제 돈이 나가지 않아요" and the order waits in the operator inbox as "입금 확인 대기" (docs/09 P6), where the
- *   operator issues the seat with the existing button after the transfer arrives. A test order never opens a seat by
- *   itself (that would be a free seat for anyone).
+ * - `test` (no live keys — today: the company has no approved Toss shop (MID) for this domain): a real order paid by
+ *   bank transfer; it waits in the operator inbox as "입금 확인 대기" (docs/09 P6) and a hub card tells the operator at
+ *   once (R3227: an order nobody sees is a payer who cannot go on), who issues the seat after the transfer arrives. A
+ *   transfer order never opens a seat by itself (that would be a free seat for anyone).
+ * - card test (R3227, Dan 12-05 "유저 결제 화면이나 진행이 불가"): with the company's Toss TEST keys
+ *   (`TOSS_TEST_CLIENT_KEY`/`TOSS_TEST_SECRET_KEY`, test_ck_/test_sk_, Toss sandbox — no money moves) the same card window
+ *   and the same confirm run end to end on production, so turning live on is only the two live keys. A card-test order
+ *   ends as `test_paid`: never a seat, never in the operator inbox, never in the price numbers.
+ *
+ * Live needs keys that start with live_ (R3227): a Toss test key put in the live slot would confirm sandbox payments as
+ * paid and open free seats, so it stays test mode.
  *
  * Writes are few on purpose (Cloudflare free limits): one row per checkout, one update per confirm; config is static
  * and cached by the browser; nothing polls.
@@ -67,15 +74,32 @@ export const BILLING_PUBLIC_ROUTES: ReadonlyArray<readonly [string, RegExp]> = [
 export type BillingPlan = 'solo' | 'duo' | 'extra';
 
 export type BillingMode = 'test' | 'live';
-export type BillingStatus = 'transfer_wait' | 'pending_payment' | 'paid' | 'seat_issued' | 'failed';
+/** What an order row says it is: a live card payment, a bank transfer (`test`), or a sandbox card run (`card_test`). */
+export type OrderMode = BillingMode | 'card_test';
+export type BillingStatus = 'transfer_wait' | 'pending_payment' | 'paid' | 'seat_issued' | 'failed' | 'test_paid';
+/** One new order the operator must act on (a transfer to watch for, a paid order with no seat yet): a hub card. */
+export interface BillingNotice {
+  order_id: string;
+  plan: BillingPlan;
+  term: 'month' | 'year';
+  seats: number | null;
+  amount_krw: number;
+  status: 'transfer_wait' | 'paid';
+  src: string | null;
+  child_bound: boolean;
+}
 
 export interface BillingDeps {
   sql: SqliteExecutor;
   nowMs: () => number;
   randomBytes: (n: number) => Uint8Array;
   sha256Hex: (s: string) => Promise<string>;
-  /** Toss keys from the deployment (secrets). Both set → live. */
+  /** Toss keys from the deployment (secrets). Both set and live_ → live. */
   toss: { clientKey?: string; secretKey?: string };
+  /** Toss TEST keys (secrets, test_ck_/test_sk_): the sandbox card run (R3227). Absent → no card test. */
+  tossTest?: { clientKey?: string; secretKey?: string };
+  /** An order the operator must act on (hub card, ops-cards.ts). Optional: unit setups leave it out. */
+  notify?: (n: BillingNotice) => void;
   /** The linked child behind a device token on the request, if any (binds the order to that child). */
   deviceChild: (req: Request) => Promise<string | null>;
   fetchImpl?: typeof fetch;
@@ -92,7 +116,9 @@ const CheckoutBody = z
     payer_name: z.string().trim().min(1).max(40),
     contact: z.string().trim().min(5).max(80),
     from: z.enum(['world', 'try', 'pricing']).default('pricing'),
-    src: z.string().regex(ORDER_SRC).optional()
+    src: z.string().regex(ORDER_SRC).optional(),
+    /** R3227: the sandbox card run (only when the deployment has Toss test keys and is not live). */
+    pay: z.enum(['transfer', 'card_test']).optional()
   })
   .strict()
   .refine((b) => (b.plan === 'extra') === (b.seats !== undefined), { message: 'seats is for extra seats only', path: ['seats'] })
@@ -109,7 +135,13 @@ const ConfirmBody = z
   .strict();
 
 export function billingMode(toss: BillingDeps['toss']): BillingMode {
-  return toss.clientKey && toss.secretKey ? 'live' : 'test';
+  return toss.clientKey?.startsWith('live_') && toss.secretKey?.startsWith('live_') ? 'live' : 'test';
+}
+
+/** The sandbox card run is open: test keys of the test kind, and the deployment is not live (live keys win). */
+export function cardTestOpen(d: Pick<BillingDeps, 'toss' | 'tossTest'>): boolean {
+  const t = d.tossTest;
+  return billingMode(d.toss) !== 'live' && !!t?.clientKey?.startsWith('test_ck_') && !!t?.secretKey?.startsWith('test_sk_');
 }
 
 const hex = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
@@ -126,7 +158,7 @@ type OrderRow = {
   payer_name: string;
   contact: string;
   origin: string;
-  mode: BillingMode;
+  mode: OrderMode;
   status: BillingStatus;
   payment_key: string | null;
   created_at: number;
@@ -157,6 +189,16 @@ export function buildBillingApp(d: BillingDeps): Hono {
   migrateBilling(d.sql);
   const app = new Hono();
   const mode = billingMode(d.toss);
+  const cardTest = cardTestOpen(d);
+  const notice = (order_id: string, plan: BillingPlan, term: 'month' | 'year', seats: number | null, amount_krw: number, status: 'transfer_wait' | 'paid', src: string | null, child_bound: boolean): void => {
+    // a smoke check's order (src smoke…) never reaches the operator's hub
+    if (!d.notify || (src ?? '').startsWith('smoke')) return;
+    try {
+      d.notify({ order_id, plan, term, seats, amount_krw, status, src, child_bound });
+    } catch {
+      /* the order is stored; the inbox still lists it */
+    }
+  };
   const f = d.fetchImpl ?? ((i: string, x?: RequestInit) => globalThis.fetch(i, x));
 
   app.get('/v1/billing/config', (c) => {
@@ -166,6 +208,8 @@ export function buildBillingApp(d: BillingDeps): Hono {
     return c.json({
       mode,
       ...(mode === 'live' ? { client_key: d.toss.clientKey } : {}),
+      // R3227: the sandbox card run (Toss test client key, public by design like the live one)
+      ...(cardTest ? { card_test: true, test_client_key: d.tossTest!.clientKey } : {}),
       plans: PLAN_PRICES_KRW,
       extra_seat: EXTRA_SEAT_PRICES_KRW,
       extra_seats_max: EXTRA_SEATS_MAX_PER_ORDER,
@@ -189,15 +233,19 @@ export function buildBillingApp(d: BillingDeps): Hono {
     const playerId = await d.deviceChild(c.req.raw);
     // Toss order ids: 6–64 chars of [A-Za-z0-9_-].
     const id = `lcw-${hex(d.randomBytes(12))}`;
-    const status: BillingStatus = mode === 'live' ? 'pending_payment' : 'transfer_wait';
+    const sandbox = mode !== 'live' && q.pay === 'card_test';
+    if (sandbox && !cardTest) return c.json({ error: 'card_test_off' }, 409);
+    const rowMode: OrderMode = sandbox ? 'card_test' : mode;
+    const status: BillingStatus = mode === 'live' || sandbox ? 'pending_payment' : 'transfer_wait';
     d.sql.run(
       'insert into billing_orders (id, plan, term, amount_krw, seats, src, player_id, payer_name, contact, origin, mode, status, created_at) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      [id, q.plan, q.term, amount, q.seats ?? null, q.src ?? null, playerId, q.payer_name, q.contact, q.from, mode, status, now]
+      [id, q.plan, q.term, amount, q.seats ?? null, q.src ?? null, playerId, q.payer_name, q.contact, q.from, rowMode, status, now]
     );
+    if (status === 'transfer_wait') notice(id, q.plan, q.term, q.seats ?? null, amount, 'transfer_wait', q.src ?? null, playerId !== null);
     return c.json(
       {
         order_id: id,
-        mode,
+        mode: rowMode,
         status,
         amount_krw: amount,
         plan: q.plan,
@@ -213,11 +261,14 @@ export function buildBillingApp(d: BillingDeps): Hono {
   app.post('/v1/billing/confirm', async (c) => {
     const p = ConfirmBody.safeParse(await c.req.json().catch(() => null));
     if (!p.success) return c.json({ error: 'invalid' }, 400);
-    if (mode !== 'live') return c.json({ error: 'test_mode' }, 409);
     const o = d.sql.get<OrderRow>('select * from billing_orders where id = ?', [p.data.order_id]);
+    // the sandbox card run confirms with the test secret; everything else needs live keys
+    const sandbox = o?.mode === 'card_test';
+    if (sandbox ? !cardTest : mode !== 'live') return c.json({ error: 'test_mode' }, 409);
     if (!o) return c.json({ error: 'order_not_found' }, 404);
+    const secret = sandbox ? d.tossTest!.secretKey! : d.toss.secretKey!;
     // The same payment confirmed twice (a reload of the done page): the first answer again, no second charge.
-    if (o.status === 'paid' || o.status === 'seat_issued') {
+    if (o.status === 'paid' || o.status === 'seat_issued' || o.status === 'test_paid') {
       if (o.payment_key !== p.data.payment_key) return c.json({ error: 'already_paid' }, 409);
       return c.json({ ok: true, status: o.status, ...seatKind(o), seat_order_id: o.seat_order_id });
     }
@@ -231,7 +282,7 @@ export function buildBillingApp(d: BillingDeps): Hono {
     try {
       res = await f(TOSS_CONFIRM_URL, {
         method: 'POST',
-        headers: { authorization: `Basic ${b64(`${d.toss.secretKey}:`)}`, 'content-type': 'application/json', 'idempotency-key': o.id },
+        headers: { authorization: `Basic ${b64(`${secret}:`)}`, 'content-type': 'application/json', 'idempotency-key': o.id },
         body: JSON.stringify({ paymentKey: p.data.payment_key, orderId: o.id, amount: o.amount_krw })
       });
     } catch {
@@ -249,6 +300,15 @@ export function buildBillingApp(d: BillingDeps): Hono {
       return c.json({ error: 'payment_failed', reason }, 402);
     }
     const now = d.nowMs();
+    if (sandbox) {
+      // R3227 sandbox card run: Toss confirmed a test payment — the whole path ran, nothing opens, nobody is billed
+      d.sql.run("update billing_orders set status = 'test_paid', payment_key = ?, paid_at = ? where id = ? and status = 'pending_payment'", [
+        p.data.payment_key,
+        now,
+        o.id
+      ]);
+      return c.json({ ok: true, status: 'test_paid', seat_order_id: null });
+    }
     // Two confirms of the same payment at once (two tabs): only the one that moves the order on opens the seat; the
     // other answers what the first did (review of the R326 paid step).
     const fresh = d.sql.get<OrderRow>('select * from billing_orders where id = ?', [o.id]);
@@ -275,6 +335,7 @@ export function buildBillingApp(d: BillingDeps): Hono {
       const livePlan = live ? d.sql.get<{ plan: string }>('select plan from seats where id = ?', [live])?.plan : null;
       if (live && livePlan !== 'solo') {
         d.sql.run('update billing_orders set fail_reason = ? where id = ?', [`seat_live_${String(livePlan)}`.slice(0, 60), o.id]);
+        notice(o.id, o.plan, o.term, o.seats, o.amount_krw, 'paid', o.src, true);
         return c.json({ ok: true, status: 'paid', seat_order_id: null });
       }
       const done = live ? extendSeatPaid(seatDeps, live, { days: TERM_DAYS[o.term], amount_krw: o.amount_krw, paid_at: now, note: `online ${o.id}` }, 'billing') : issued;
@@ -285,6 +346,7 @@ export function buildBillingApp(d: BillingDeps): Hono {
       }
       d.sql.run('update billing_orders set fail_reason = ? where id = ?', [`seat_${String(done.body.error ?? done.status)}`.slice(0, 60), o.id]);
     }
+    notice(o.id, o.plan, o.term, o.seats, o.amount_krw, 'paid', o.src, o.player_id !== null);
     return c.json({ ok: true, status: 'paid', seat_order_id: null });
   });
 
@@ -311,7 +373,7 @@ export function buildBillingApp(d: BillingDeps): Hono {
               sum(case when status in ('paid', 'seat_issued') then 1 else 0 end) as paid,
               sum(case when status = 'failed' then 1 else 0 end) as failed,
               sum(case when status in ('paid', 'seat_issued') then amount_krw else 0 end) as paid_krw
-       from billing_orders where created_at > ? group by coalesce(src, '-'), plan, term order by checkouts desc limit 200`,
+       from billing_orders where created_at > ? and mode <> 'card_test' group by coalesce(src, '-'), plan, term order by checkouts desc limit 200`,
       [d.nowMs() - days * 86_400_000]
     );
     return c.json({ mode, days, rows });

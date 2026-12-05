@@ -17,6 +17,9 @@ export type Term = 'month' | 'year';
 export interface BillingConfig {
   mode: 'test' | 'live';
   client_key?: string;
+  /** R3227: the deployment has Toss TEST keys: `?paytest=1` runs the sandbox card window end to end (no money, no seat). */
+  card_test?: boolean;
+  test_client_key?: string;
   plans: Record<'solo' | 'duo', Record<Term, number>>;
   /** One extra seat (third seat on); absent on an older edge → the extra tab is not shown. */
   extra_seat?: Record<Term, number>;
@@ -48,6 +51,11 @@ function deviceToken(): string | null {
 export function originOf(search: string): 'world' | 'try' | 'pricing' {
   const f = new URLSearchParams(search).get('from');
   return f === 'world' || f === 'try' ? f : 'pricing';
+}
+
+/** R3227: `?paytest=1` asks for the sandbox card run (shown only when the server has Toss test keys). */
+export function payTestOf(search: string): boolean {
+  return new URLSearchParams(search).get('paytest') === '1';
 }
 
 /** `?plan=&term=&seats=` from a link (the company order page): unknown values fall back to Solo · month · 1 seat. */
@@ -111,7 +119,9 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
   const [name, setName] = useState('');
   const [contact, setContact] = useState('');
   const [agree, setAgree] = useState(false);
-  const [state, setState] = useState<{ k: 'idle' | 'sending' | 'invalid' | 'error' | 'too_many' | 'fail' } | { k: 'done_test'; no: string } | { k: 'done_live' | 'done_extended' | 'done_paid' }>(
+  const [state, setState] = useState<
+    { k: 'idle' | 'sending' | 'invalid' | 'error' | 'too_many' | 'fail' } | { k: 'done_test'; no: string } | { k: 'done_live' | 'done_extended' | 'done_paid' | 'done_card_test' }
+  >(
     { k: 'idle' }
   );
 
@@ -156,6 +166,7 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
       .then(async (r) => {
         const j = (await r.json().catch(() => ({}))) as { status?: string; seat?: string };
         if (!r.ok) return setState({ k: 'fail' });
+        if (j.status === 'test_paid') return setState({ k: 'done_card_test' });
         track('checkout_done');
         setState({ k: j.status === 'seat_issued' ? (j.seat === 'seat_extended' ? 'done_extended' : 'done_live') : 'done_paid' });
       })
@@ -165,6 +176,8 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
   const amount = amountOf(cfg, plan, term, seats);
   const seatsMax = cfg?.extra_seats_max ?? 6;
   const plans: Plan[] = cfg?.extra_seat ? ['solo', 'duo', 'extra'] : ['solo', 'duo'];
+  // R3227: the sandbox card run — only on `?paytest=1`, only when the server has test keys and is not live
+  const cardTest = !!cfg?.card_test && cfg.mode !== 'live' && payTestOf(search);
   const submit = async (e: React.FormEvent): Promise<void> => {
     e.preventDefault();
     if (!name.trim() || name.trim().length > 40 || !validContact(contact) || !agree) {
@@ -188,7 +201,8 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
           payer_name: name.trim(),
           contact: contact.trim(),
           from,
-          ...(src ? { src } : {})
+          ...(src ? { src } : {}),
+          ...(cardTest ? { pay: 'card_test' } : {})
         })
       });
     } catch {
@@ -197,7 +211,7 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
     }
     if (r.status === 429) return setState({ k: 'too_many' });
     if (!r.ok) return setState({ k: 'error' });
-    const o = (await r.json()) as { order_id: string; mode: 'test' | 'live'; amount_krw: number; order_name: string };
+    const o = (await r.json()) as { order_id: string; mode: 'test' | 'live' | 'card_test'; amount_krw: number; order_name: string };
     if (o.mode === 'test') {
       setState({ k: 'done_test', no: o.order_id.slice(-6).toUpperCase() });
       return;
@@ -205,7 +219,7 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
     try {
       const Toss = await loadToss();
       const origin = location.origin;
-      await Toss(cfg!.client_key!)
+      await Toss(o.mode === 'card_test' ? cfg!.test_client_key! : cfg!.client_key!)
         .payment({ customerKey: 'ANONYMOUS' })
         .requestPayment({
           method: 'CARD',
@@ -213,8 +227,8 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
           orderId: o.order_id,
           orderName: o.order_name,
           customerName: name.trim(),
-          successUrl: `${origin}/pricing?pay=done#plans`,
-          failUrl: `${origin}/pricing?pay=fail#plans`
+          successUrl: `${origin}/pricing?pay=done${o.mode === 'card_test' ? '&paytest=1' : ''}#plans`,
+          failUrl: `${origin}/pricing?pay=fail${o.mode === 'card_test' ? '&paytest=1' : ''}#plans`
         });
     } catch {
       setState({ k: 'fail' });
@@ -222,22 +236,37 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
   };
 
   const mode = cfg?.mode ?? 'test';
-  const done = state.k === 'done_test' || state.k === 'done_live' || state.k === 'done_extended' || state.k === 'done_paid';
+  const done = state.k === 'done_test' || state.k === 'done_live' || state.k === 'done_extended' || state.k === 'done_paid' || state.k === 'done_card_test';
   return (
     <section className="s-sec" id="plans" data-testid="checkout" data-mode={mode}>
       <div className="s-wrap s-stack" style={{ gap: 16, maxWidth: 760 }}>
         <h2 className="s-h2">{K.title}</h2>
         {from === 'world' ? <p className="s-lead">{K.fromWorld}</p> : from === 'try' ? <p className="s-lead">{K.fromTry}</p> : null}
-        {mode === 'test' ? (
+        {mode === 'test' && !cardTest ? (
           <div className="s-note s-warn" role="note" data-testid="test-band">
             <strong>{K.testBand}</strong>
             <br />
             {K.testBody}
           </div>
         ) : null}
+        {cardTest ? (
+          <div className="s-note s-warn" role="note" data-testid="card-test-band">
+            <strong>{K.cardTestBand}</strong>
+            <br />
+            {K.cardTestBody}
+          </div>
+        ) : null}
         {done ? (
           <div className="s-note s-ok" role="status" style={{ fontSize: 18, lineHeight: '28px' }}>
-            {state.k === 'done_test' ? K.doneTest(state.no) : state.k === 'done_live' ? K.doneLive : state.k === 'done_extended' ? K.doneExtended : K.donePaid}
+            {state.k === 'done_test'
+              ? K.doneTest(state.no)
+              : state.k === 'done_live'
+                ? K.doneLive
+                : state.k === 'done_extended'
+                  ? K.doneExtended
+                  : state.k === 'done_card_test'
+                    ? K.doneCardTest
+                    : K.donePaid}
             {from === 'world' || state.k === 'done_live' ? (
               <>
                 <br />
@@ -306,7 +335,7 @@ export function CheckoutSection(props: { initialSearch?: string; fetchImpl?: Fet
             {state.k === 'too_many' ? <p className="s-note s-warn" role="alert">{K.tooMany}</p> : null}
             {state.k === 'fail' ? <p className="s-note s-warn" role="alert">{K.failLive}</p> : null}
             <button type="submit" className="s-btn s-btn-brand s-btn-lg" disabled={state.k === 'sending' || !cfg} style={{ justifySelf: 'start' }}>
-              {state.k === 'sending' ? K.sending : mode === 'live' ? K.submitLive : K.submitTest}
+              {state.k === 'sending' ? K.sending : mode === 'live' ? K.submitLive : cardTest ? K.submitCardTest : K.submitTest}
             </button>
           </form>
         )}

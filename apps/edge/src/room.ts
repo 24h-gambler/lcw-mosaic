@@ -12,9 +12,15 @@
  *   reachable from outside) and forwards the upgrade to the room with who-is-this headers it sets itself.
  * - Capacity: TUNING.multi.roomCapacity (8, docs/03). The 9th socket gets `{"t":"full"}` and close 4003; the client
  *   shows "방이 가득 찼어요".
+ * - R3227 arena (docs/03 D9, sim-core arena.ts): a family room also runs arena rounds. The round (lobby, teams, clock,
+ *   health, flags, score) lives in the room's storage under `arena` so a room that sleeps mid-round wakes with it, an
+ *   alarm moves the 3-minute clock when nobody sends anything, and a finished round's winners go to the platform
+ *   (`/internal/arena-result`, apps/edge/src/arena.ts) which writes the trophies. The PvP setting (off · arena_only ·
+ *   on) is kept like the teacher's switch was (`pvpMode`; the old `pvpOff` still reads as off).
  */
 import { Hono } from 'hono';
-import { ROOM_CLOSE, ROOM_ID_RE, RoomCore, TUNING, cleanRoomName, type RoomPose, type RoomRole } from '@lcw/sim-core';
+import { recognizeVoiceSkill } from '@lcw/converse';
+import { ArenaCore, PVP_DEFAULT_MODE, ROOM_CLOSE, ROOM_ID_RE, RoomCore, TUNING, cleanRoomName, isPvpMode, type PvpMode, type RoomPose, type RoomRole, type VoiceSkill } from '@lcw/sim-core';
 import { OP_SESSION_HEADER } from './operator-login.js';
 
 // ---- minimal workerd types (the repo does not pull @cloudflare/workers-types)
@@ -25,19 +31,31 @@ interface WsLike {
   serializeAttachment(v: unknown): void;
   deserializeAttachment(): unknown;
 }
-/** storage key of the room's play-fighting switch (true = off) */
+/** storage key of the room's play-fighting switch (true = off), read for rooms switched before R3227 */
 const PVP_OFF_KEY = 'pvpOff';
+/** R3227 storage keys: the PvP setting (off · arena_only · on) and the arena round (sim-core ArenaSaved) */
+const PVP_MODE_KEY = 'pvpMode';
+const ARENA_KEY = 'arena';
 interface RoomState {
   acceptWebSocket(ws: WsLike, tags?: string[]): void;
   getWebSockets(tag?: string): WsLike[];
   setWebSocketAutoResponse?(pair: unknown): void;
   getWebSocketAutoResponseTimestamp?(ws: WsLike): Date | null;
   /** R326: the teacher's play-fighting switch outlives an empty room (the sockets keep it only while someone is in) */
-  storage?: { get(key: string): Promise<unknown>; put(key: string, value: unknown): Promise<void> };
+  storage?: {
+    get(key: string): Promise<unknown>;
+    put(key: string, value: unknown): Promise<void>;
+    /** R3227: wakes the room when the arena clock must move (countdown end, round end, result end) */
+    setAlarm?(at: number): Promise<void>;
+  };
 }
 interface Attachment {
   /** R326: the room's play fighting was turned off (kept on every socket, so it survives hibernation) */
   pvpOff?: boolean;
+  /** R3227: the PvP setting when it is not `on` (arena_only or off) */
+  pvpMode?: PvpMode;
+  /** R3227: the room's name (a lesson room has no arena), kept so a woken room knows it */
+  room?: string;
   id: string;
   key: string;
   name: string;
@@ -68,13 +86,41 @@ export function roomCapacityFrom(env: unknown): number {
   return Number.isInteger(raw) && raw >= 1 && raw <= 64 ? raw : TUNING.multi.roomCapacity;
 }
 
+/** R3227: the voice-skill matcher of the whole app (@lcw/converse, list matching, no model), in the room's terms. */
+export function roomSkillOf(text: string): VoiceSkill | null {
+  const m = recognizeVoiceSkill(text);
+  return m.matched && m.verb && m.grade ? { verb: m.verb, grade: m.grade } : null;
+}
+
+/** where a finished round's winners go (the platform's internal route); a test passes its own */
+export type ArenaAward = (body: { room: string; round: number; rule: string; winners: string[] }) => Promise<void>;
+
+function awardThroughPlatform(env: unknown): ArenaAward | null {
+  const ns = (env as { PLATFORM?: DoNamespaceLike } | null)?.PLATFORM;
+  if (!ns || typeof ns.idFromName !== 'function') return null;
+  return async (body) => {
+    const res = await ns.get(ns.idFromName('main')).fetch('https://platform/internal/arena-result', {
+      method: 'POST',
+      headers: { 'x-lcw-internal': 'arena', 'content-type': 'application/json' },
+      body: JSON.stringify(body)
+    });
+    if (!res.ok) throw new Error(`arena_award_${res.status}`);
+  };
+}
+
 export class WorldRoomDO {
   private readonly core: RoomCore;
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly startedAt = Date.now();
+  /** R3227: the room's name (from the Worker's header, or a woken socket's attachment) */
+  private roomId: string | null = null;
+  private readonly award: ArenaAward | null;
+  /** results the platform did not take yet (it was unreachable): tried again with the next change */
+  private unsent: Array<{ room: string; round: number; rule: string; winners: string[] }> = [];
 
-  constructor(private readonly state: RoomState, env: unknown) {
-    this.core = new RoomCore(roomCapacityFrom(env));
+  constructor(private readonly state: RoomState, env: unknown, award?: ArenaAward) {
+    this.core = new RoomCore(roomCapacityFrom(env), TUNING.multi, { arena: true, recognize: roomSkillOf });
+    this.award = award ?? awardThroughPlatform(env);
     // Keep-alive "ping" is answered by the platform without waking this object (no duration, no message handling).
     if (typeof WebSocketRequestResponsePair === 'function') state.setWebSocketAutoResponse?.(new WebSocketRequestResponsePair('ping', 'pong'));
     // Woke from hibernation: the members are whoever still holds a socket.
@@ -82,10 +128,79 @@ export class WorldRoomDO {
     for (const ws of state.getWebSockets()) {
       const a = ws.deserializeAttachment() as Attachment | null;
       if (!a?.id) continue;
-      const { pvpOff, ...member } = a;
+      const { pvpOff, pvpMode, room, ...member } = a;
       this.core.restore(member, now);
       if (pvpOff) this.core.pvp = false;
+      if (isPvpMode(pvpMode)) this.core.pvpMode = pvpMode;
+      if (room) this.setRoom(room);
     }
+  }
+
+  /** A lesson room has no arena (lessons take no damage, docs/03 D9); every other room keeps one. */
+  private setRoom(room: string): void {
+    if (this.roomId) return;
+    this.roomId = room;
+    if (room.startsWith('lesson-')) this.core.arena = null;
+  }
+
+  /** the room's switch and arena from storage, once per object life (the first event after a wake or an empty room) */
+  private loaded = false;
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    this.loaded = true;
+    const st = this.state.storage;
+    if (!st) return;
+    const [off, mode, arena] = await Promise.all([st.get(PVP_OFF_KEY).catch(() => undefined), st.get(PVP_MODE_KEY).catch(() => undefined), this.core.arena ? st.get(ARENA_KEY).catch(() => undefined) : undefined]);
+    if (isPvpMode(mode)) this.core.pvpMode = mode;
+    else if (off === true) this.core.pvp = false;
+    if (this.core.arena && arena) {
+      const back = ArenaCore.load(arena);
+      // people who are not in the room any more are away (a whole team away stops the round on the next tick)
+      const here = new Map([...this.core.members.values()].map((m) => [m.key, m.id]));
+      for (const e of back.entrants.values()) {
+        const id = here.get(e.key);
+        e.here = !!id;
+        if (id) e.id = id;
+      }
+      this.core.arena = back;
+    }
+  }
+
+  /**
+   * After the core moved: everyone gets the arena frames, the round is stored, finished rounds go to the trophy writer
+   * and the alarm is set to the next moment the clock must move.
+   */
+  private afterCore(): void {
+    for (const f of this.core.takeOutbox()) this.broadcast(f, null);
+    const arena = this.core.arena;
+    if (!arena) return;
+    for (const r of arena.takeResults()) {
+      const winners = Object.keys(r.result.trophies);
+      if (winners.length && this.roomId) this.unsent.push({ room: this.roomId, round: r.round, rule: r.rule, winners });
+    }
+    if (arena.saveNeeded) void this.state.storage?.put(ARENA_KEY, arena.save()).catch(() => undefined);
+    this.sendResults();
+    const next = arena.nextDeadline();
+    if (next !== null) void this.state.storage?.setAlarm?.(next).catch(() => undefined);
+  }
+
+  private sendResults(): void {
+    if (!this.award || !this.unsent.length) return;
+    const batch = this.unsent;
+    this.unsent = [];
+    for (const b of batch) {
+      // the platform writes each round once (its ref), so a retry after a failure never pays twice
+      void this.award(b).catch(() => {
+        this.unsent.push(b);
+      });
+    }
+  }
+
+  /** R3227: the arena clock moves (countdown end, 3 minutes up, result shown) even when nobody sends anything. */
+  async alarm(): Promise<void> {
+    await this.ensureLoaded();
+    this.core.tick(Date.now());
+    this.afterCore();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -96,11 +211,10 @@ export class WorldRoomDO {
     const role = request.headers.get(ROOM_HEADERS.role) as RoomRole | null;
     if (!key || !role || !ROLES.includes(role)) return new Response('forbidden', { status: 403 });
     const name = cleanRoomName(decodeURIComponent(request.headers.get(ROOM_HEADERS.name) ?? ''));
-    if (!this.pvpLoaded) {
-      this.pvpLoaded = true;
-      // the first to come in after the room emptied reads the switch before its hello says it
-      if ((await this.state.storage?.get(PVP_OFF_KEY).catch(() => undefined)) === true) this.core.pvp = false;
-    }
+    const roomName = request.headers.get(ROOM_HEADERS.room);
+    if (roomName) this.setRoom(roomName);
+    // the first to come in after the room emptied reads the switch (and the arena) before its hello says it
+    await this.ensureLoaded();
 
     const pair = new WebSocketPair();
     const client = pair[0];
@@ -116,53 +230,77 @@ export class WorldRoomDO {
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
     const m = this.core.members.get(id)!;
-    server.serializeAttachment({ id, key: m.key, name: m.name, role: m.role, pose: m.pose, proto: m.proto, at: m.poseAt, ...(this.core.pvp ? {} : { pvpOff: true }) } satisfies Attachment);
+    server.serializeAttachment({ ...this.attachmentOf(m) } satisfies Attachment);
     if (res.replaces) {
       for (const old of this.state.getWebSockets(res.replaces)) old.close(ROOM_CLOSE.replaced, 'replaced');
       this.broadcast(JSON.stringify({ t: 'leave', id: res.replaces }), id);
     }
     server.send(res.hello);
     this.broadcast(res.joinFrame, id);
+    this.afterCore();
     return new Response(null, { status: 101, webSocket: client } as ResponseInit);
   }
 
-  webSocketMessage(ws: WsLike, message: string | ArrayBuffer): void {
+  /** what a socket carries over hibernation: who it is, the last pose, the room's setting and name */
+  private attachmentOf(m: { id: string; key: string; name: string; role: RoomRole; pose: RoomPose; proto: number; poseAt: number }): Attachment {
+    const mode = this.core.pvpMode;
+    return {
+      id: m.id,
+      key: m.key,
+      name: m.name,
+      role: m.role,
+      pose: m.pose,
+      proto: m.proto,
+      at: m.poseAt,
+      ...(mode === PVP_DEFAULT_MODE ? {} : { pvpMode: mode, ...(mode === 'off' ? { pvpOff: true } : {}) }),
+      ...(this.roomId ? { room: this.roomId } : {})
+    };
+  }
+
+  webSocketMessage(ws: WsLike, message: string | ArrayBuffer): void | Promise<void> {
     const a = ws.deserializeAttachment() as Attachment | null;
     if (!a?.id || typeof message !== 'string') return;
     if (!this.core.members.has(a.id)) {
       // A socket the room no longer counts (it was refused as full, or replaced): nothing it says is relayed.
       return;
     }
-    const r = this.core.receive(a.id, message, Date.now());
+    // after a wake the room reads its storage first (the arena round, the setting); otherwise the message runs at once
+    if (!this.loaded) return this.ensureLoaded().then(() => this.handle(ws, a.id, message));
+    this.handle(ws, a.id, message);
+  }
+
+  private handle(ws: WsLike, id: string, message: string): void {
+    if (!this.core.members.has(id)) return;
+    const r = this.core.receive(id, message, Date.now());
     switch (r.kind) {
       case 'reply':
         this.send(ws, r.frame);
         break;
       case 'broadcast':
-        this.broadcast(r.frame, r.exceptSelf ? a.id : null);
+        this.broadcast(r.frame, r.exceptSelf ? id : null);
         if ((JSON.parse(r.frame) as { t?: string }).t === 'pvp') this.keepPvp();
         break;
       case 'dirty':
         this.scheduleFlush();
         break;
       case 'close':
-        this.drop(ws, a.id, r.code, r.reason);
+        this.drop(ws, id, r.code, r.reason);
         break;
     }
+    this.afterCore();
   }
 
-  /** the teacher's play-fighting switch onto every socket (the room may sleep and wake from them) */
-  /** the stored switch was read (once per object life: after that the core holds it) */
-  private pvpLoaded = false;
-
+  /** the PvP setting onto every socket and the storage (the room may sleep and wake from them, or empty and refill) */
   private keepPvp(): void {
-    this.pvpLoaded = true;
-    void this.state.storage?.put(PVP_OFF_KEY, !this.core.pvp).catch(() => undefined);
+    this.loaded = true;
+    void this.state.storage?.put(PVP_OFF_KEY, this.core.pvpMode === 'off').catch(() => undefined);
+    void this.state.storage?.put(PVP_MODE_KEY, this.core.pvpMode).catch(() => undefined);
     for (const ws of this.state.getWebSockets()) {
       const a = ws.deserializeAttachment() as Attachment | null;
       if (!a?.id) continue;
-      const { pvpOff: _old, ...rest } = a;
-      ws.serializeAttachment(this.core.pvp ? rest : { ...rest, pvpOff: true });
+      const { pvpOff: _old, pvpMode: _m, ...rest } = a;
+      const mode = this.core.pvpMode;
+      ws.serializeAttachment(mode === PVP_DEFAULT_MODE ? rest : { ...rest, pvpMode: mode, ...(mode === 'off' ? { pvpOff: true } : {}) });
     }
   }
 
@@ -178,8 +316,9 @@ export class WorldRoomDO {
 
   private gone(id: string): void {
     // A replaced socket closing must not take the new one with it: only the id that is still a member leaves.
-    const leave = this.core.leave(id);
+    const leave = this.core.leave(id, Date.now());
     if (leave) this.broadcast(leave, id);
+    this.afterCore();
   }
 
   private drop(ws: WsLike, id: string, code: number, reason: string): void {
@@ -210,7 +349,7 @@ export class WorldRoomDO {
     if (out) {
       // The attachment carries the last pose so a room that hibernates can still greet a newcomer with it.
       for (const m of out.moved) {
-        for (const ws of this.state.getWebSockets(m.id)) ws.serializeAttachment({ id: m.id, key: m.key, name: m.name, role: m.role, pose: m.pose, proto: m.proto, at: m.poseAt, ...(this.core.pvp ? {} : { pvpOff: true }) } satisfies Attachment);
+        for (const ws of this.state.getWebSockets(m.id)) ws.serializeAttachment(this.attachmentOf(m) satisfies Attachment);
       }
       this.broadcast(out.frame, null);
     }

@@ -101,6 +101,7 @@ function css(): string {
 @media (prefers-reduced-motion:reduce){.lw-goalmark i{animation:none}}
 .lw-plate{position:absolute;left:0;top:0;transform:translate(-50%,-100%);display:none;background:${C['ink-900']};color:${C['paper-0']};border-radius:${S.radiusButtonPx}px;padding:2px 8px;font-family:${T.fonts.ui};font-size:calc(${T.scale.micro.sizePx}px * var(--lcw-hs,1));line-height:calc(${T.scale.micro.lineHeightPx}px * var(--lcw-hs,1));font-weight:700;opacity:.85;white-space:nowrap}
 .lw-plate.on{display:block}
+.lw-plate[data-team="a"]{background:${C['sun-d']};box-shadow:0 0 0 2px ${C.sun}}.lw-plate[data-team="b"]{background:${C['sky-d']};box-shadow:0 0 0 2px ${C.sky}}
 .lw-plate{transition:opacity 120ms linear}.lw-plate.under{opacity:.12}
 .lw-prompt kbd{font-family:${T.fonts.pixel};background:${C['paper-0']};color:${C['ink-900']};border-radius:2px;padding:0 6px;font-size:12px}
 .lw-prompt:active{box-shadow:${S.shadowPressed};transform:translate(-50%,-100%) translate(3px,3px)}

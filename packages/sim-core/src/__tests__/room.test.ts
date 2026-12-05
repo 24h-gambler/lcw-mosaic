@@ -131,12 +131,18 @@ describe('pose prediction (predictPose, docs/02 §11.3)', () => {
 });
 
 describe('play fighting (R326 PvP)', () => {
+  // free hits are the `on` setting (a guardian or teacher chooses it); a room nobody changed is arena_only (session decision 12-06)
+  const freeHits = () => {
+    const c = new RoomCore();
+    c.pvpMode = 'on';
+    return c;
+  };
   const kid = (core: RoomCore, i: number, x: number, role: 'player' | 'student' | 'teacher' = 'player') => {
     core.join({ id: `k${i}`, key: `key${i}`, name: `n${i}`, role }, 0);
     core.receive(`k${i}`, JSON.stringify({ t: 'p', p: [x, 1, 0, 0, 0] }), 1);
   };
   it('a hit within reach goes to everyone with the push direction; out of reach, too soon or at oneself does nothing', () => {
-    const core = new RoomCore();
+    const core = freeHits();
     kid(core, 1, 0);
     kid(core, 2, 2);
     kid(core, 3, 20);
@@ -158,7 +164,7 @@ describe('play fighting (R326 PvP)', () => {
     expect(core.counters.dropped).toBe(2);
   });
   it('R2861①: the teacher plays too: a student hits the teacher and the teacher hits a student', () => {
-    const core = new RoomCore();
+    const core = freeHits();
     kid(core, 1, 0, 'student');
     kid(core, 9, 2, 'teacher');
     expect(core.receive('k1', JSON.stringify({ t: 'h', to: 'k9' }), 1000)).toEqual({ kind: 'broadcast', frame: JSON.stringify({ t: 'h', from: 'k1', to: 'k9', d: [1, 0] }), exceptSelf: false });
@@ -166,13 +172,13 @@ describe('play fighting (R326 PvP)', () => {
     expect(core.receive('k9', JSON.stringify({ t: 'h', to: 'k1' }), 1000 + gap)).toEqual({ kind: 'broadcast', frame: JSON.stringify({ t: 'h', from: 'k9', to: 'k1', d: [-1, 0] }), exceptSelf: false });
   });
   it("only the teacher turns it off and on; when off no hit goes through (nor the teacher's); hello says the state", () => {
-    const core = new RoomCore();
+    const core = freeHits();
     kid(core, 1, 0, 'student');
     kid(core, 2, 1, 'student');
     kid(core, 9, 2, 'teacher');
     expect(core.receive('k1', JSON.stringify({ t: 'pvp', on: false }), 10)).toEqual({ kind: 'none' });
     expect(core.pvp).toBe(true);
-    expect(core.receive('k9', JSON.stringify({ t: 'pvp', on: false }), 30)).toEqual({ kind: 'broadcast', frame: '{"t":"pvp","on":false}', exceptSelf: false });
+    expect(core.receive('k9', JSON.stringify({ t: 'pvp', on: false }), 30)).toEqual({ kind: 'broadcast', frame: '{"t":"pvp","on":false,"mode":"off"}', exceptSelf: false });
     expect(core.receive('k1', JSON.stringify({ t: 'h', to: 'k2' }), 40)).toEqual({ kind: 'none' });
     expect(core.receive('k9', JSON.stringify({ t: 'h', to: 'k2' }), 45)).toEqual({ kind: 'none' });
     const late = core.join({ id: 'k5', key: 'key5', name: 'n5', role: 'student' }, 50);

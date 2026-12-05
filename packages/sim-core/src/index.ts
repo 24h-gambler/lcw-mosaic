@@ -10,6 +10,7 @@ export * from './town-guard.js';
 export * from './plot.js';
 export * from './craft.js';
 export * from './room.js';
+export * from './arena.js';
 export * from './combat.js';
 export * from './bands.js';
 export * from './wear.js';

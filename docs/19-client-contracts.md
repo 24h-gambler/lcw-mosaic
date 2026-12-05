@@ -268,3 +268,16 @@ export interface DialogPanelProps {
 - 두 길 모두 기기·수업 토큰 게이트(`platform.ts` `soloWrite`)가 `player_id`·`world_id`를 채우고 좌석이 멈춘 기기는 403 `seat_inactive`.
 - 월드 → 껍데기(`world/api.ts`, 선택): `onWear(cb(itemKey))` 손에 든 무기·도구를 한 번 씀(맞은 휘두르기·발사·손으로 부순 블록), `setBroken(keys)` 망가진 종류(손에 들면 맨손처럼), `getStats().combat.{held, broken, wears}`.
 - 껍데기: `frame/wear.ts` `WearBatcher`가 모으고(30번·30초·막 망가짐·창 숨김 `keepalive`), 실패한 묶음은 같은 `request_id`로 다시 보냅니다. `frame/useWear.ts`가 서버 가방(`applyBag`)으로 시작 값을 받고, 망가지면 HUD 한 줄(`gearBrokeText`). 가방(`frame/menu/BagPanel.tsx`)은 열기 전에 모은 것을 먼저 보내고(`flushWear`) 내구도 막대·`망가짐` 표시·`고치기`(바로 고치기 또는 SayLine 으로 수리 문장)를 보여 줍니다.
+
+## 11. 아레나 → 화면·방·서버 (R3227, `packages/sim-core/src/arena.ts`, `apps/edge/src/room.ts`·`arena.ts`, 월드 소유)
+
+규칙·수치는 sim-core 한 곳(`ArenaCore`, `TUNING.arena`, docs/03 D9 아레나). 팀·점수·피해·승패는 방(Durable Object)이, 트로피는 플랫폼 장부가 정하고 화면은 묻기만 합니다(AGENTS 4.7). 코인은 움직이지 않습니다.
+
+- 방 소켓(sim-core `room.ts` 머리말과 같음):
+  - 클라이언트 → 방: `{"t":"ar","a":"lobby"|"leave"|"rule"|"ready","r"?,"on"?}` 대기실 · `{"t":"pvp","mode":"off"|"arena_only"|"on"}` 설정(선생님, 또는 가족 방의 자리 있는 아이; 라운드·카운트다운 중 거절) · `{"t":"vs","to"?:id,"x":문장(160자)}` 라운드 안의 음성 스킬(방이 `recognizeVoiceSkill` 로 다시 맞춤) · 기존 `{"t":"h","to"}` 휘두르기.
+  - 방 → 클라이언트: hello 의 `pvpMode`·`arena`(수업 방은 `null`) · `{"t":"arena",ph,rule,at,end,now,sc:[해,하늘],fl:{a,b}(깃발 든 사람 id),ps:[[id,이름,팀|'',준비0/1,아레나 체력,쓰러진 수]],res:{win:'a'|'b'|'draw'|'none',sc,tro}|null}` · `{"t":"pvp","on","mode"}` · 아레나 휘두르기 `{"t":"h",from,to,d,dmg,hp,fell?}`(dmg 가 있으면 아레나 체력만, 게이지 아님) · `{"t":"vs",from,to?,v,g,dmg?,hp?,fell?}`.
+- 서버:
+  - 내부 `POST /internal/arena-result {room, round, rule, winners[]}`(헤더 `x-lcw-internal: arena`, Worker 밖에서 못 부름) → `{ok, awarded:[{player, points, capped?, repeated?}]}`. 가족 방만, 그 방에 앉는 아이만, ref `arena:<room>:<round>` 한 번, 이긴 아이 3점, 하루(KST) 30점 상한(넘으면 0점 줄로 기록). 잘못된 몸 400, 헤더 없으면 403.
+  - `GET /v1/arena/trophies`(기기·수업 토큰, 운영자는 `?player_id=`) → `{total, today, day_cap, wins}`. 손님 401.
+- 월드 → 껍데기(`world/api.ts`, 선택): `onArena(cb(ArenaScreenState))` 방의 라운드·설정·내 아레나 체력 · `arenaAct(ArenaAction)` · `setRoomPvpMode(mode)` · `onArenaGate(cb({near, open}))` 입구 문 3.6m 안 / `E`·말하기 단추 · `castSkill(text)` 결과에 `arena: true`(라운드 안이면 방으로 감) · `getStats().interact.arena`·`pvpMode`·`arenaGateNear`·`arenaHitsTaken`·`arenaSkills`·`arenaFalls`·`arenaWarps`.
+- 껍데기: `world/ArenaLayer.tsx`(G13 대기실·입구 단추·라운드 띠, `App.tsx` 가 수업·대화·시작 화면이 아닐 때 그림) · 거울(G04 `frame/menu/MirrorPanel.tsx`)이 `fetchTrophies`(`frame/api.ts`)로 내 트로피를 보여 줌.

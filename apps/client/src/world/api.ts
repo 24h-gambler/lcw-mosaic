@@ -5,6 +5,24 @@
 import type { NpcContext } from '@lcw/schemas';
 import type { NpcLook } from './town.js';
 import type { KeyHintLabels } from './strings.js';
+import type { ArenaView, PvpMode } from '@lcw/sim-core';
+import type { ArenaAction } from './room-client.js';
+
+/** R3227 what the arena lobby (G13) and the round strip read from the world (world/ArenaLayer.tsx). */
+export interface ArenaScreenState {
+  /** connected to a room (the arena needs friends or family in the same room) */
+  inRoom: boolean;
+  /** this screen's id in the room (the view's ids) */
+  me: string | null;
+  mode: PvpMode;
+  /** null = no room yet, or a lesson room (no arena there) */
+  view: ArenaView | null;
+  /** server clock - this clock (ms) when the view came: remaining = view.end - (Date.now() + skewMs) */
+  skewMs: number;
+  /** my arena health (of TUNING.arena.maxHp) */
+  hp: number;
+  lesson: boolean;
+}
 
 export type SceneId = 'plaza' | 'honey_cafe' | 'trade_shop' | 'build_plot' | 'open_hill';
 
@@ -73,7 +91,9 @@ export interface WorldStats {
    * Talking to NPCs (R2625 real-play check): the NPC E would talk to, the goal NPC (errand step), whether the talk prompt
    * shows, NPCs talked to in this visit, talks opened by E / the talk button and by a click or tap.
    */
-  interact?: { near: string | null; goal: string | null; prompt: boolean; promptWhy: string; paused: boolean; walking: boolean; talked: string[]; byKey: number; byTap: number; passerTaps?: number; sips?: number; hitsSent?: number; hitsTaken?: number; pointerLocked?: boolean; pvp?: boolean; camMode?: string };
+  interact?: { near: string | null; goal: string | null; prompt: boolean; promptWhy: string; paused: boolean; walking: boolean; talked: string[]; byKey: number; byTap: number; passerTaps?: number; sips?: number; hitsSent?: number; hitsTaken?: number; pointerLocked?: boolean; pvp?: boolean; camMode?: string;
+    /** R3227 arena read-out (real-play checks): the setting, the round as this screen sees it, the gate, hits and falls */
+    pvpMode?: string; arena?: { ph: string; rule: string; team: string | null; hp: number; sc: [number, number]; people: number } | null; arenaGateNear?: boolean; arenaHitsTaken?: number; arenaSkills?: number; arenaFalls?: number; arenaWarps?: number };
   /** Talkable NPCs drawn now: where their body centre lands on screen (CSS px) and how far they stand (m). */
   npcView?: Array<{ id: string; sx: number; sy: number; vis: boolean; dist: number }>;
   /**
@@ -209,6 +229,14 @@ export interface WorldHandle {
   onRoomPvp?(cb: (on: boolean) => void): () => void;
   /** R326: is play fighting on in this room */
   roomPvp?(): boolean;
+  /** R3227 the arena round and the PvP setting now and whenever they change (lobby G13, round strip) */
+  onArena?(cb: (s: ArenaScreenState) => void): () => void;
+  /** R3227 the lobby's asks (enter, leave, rule, ready) to the room; false = no room connected */
+  arenaAct?(a: ArenaAction): boolean;
+  /** R3227 docs/03 D9 PvP setting off · arena_only · on (a seated child in a family room); false = not sent */
+  setRoomPvpMode?(mode: PvpMode): boolean;
+  /** R3227 the child stands at the arena gate (near) or pressed E / the talk button there (open) */
+  onArenaGate?(cb: (e: { near: boolean; open: boolean }) => void): () => void;
   /** the child landed after a fall of `meters` (the player's own movement; not a scene change or a walk) */
   onFall?(cb: (meters: number) => void): () => void;
   /** walking speed multiplier (0.3..1) and whether running is allowed (G01 low gauges, docs/03 D1) */
@@ -234,7 +262,7 @@ export interface WorldHandle {
   onEnemyDown?(cb: (kind: string) => void): () => void;
   onHeal?(cb: (pct: number) => void): () => void;
   dizzy?(sec: number): void;
-  castSkill?(text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean };
+  castSkill?(text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean; arena?: boolean };
   attackNow?(): void;
   /**
    * R3227 wear (docs/03 D3 수리(비복습 내구도)): `onWear` hears one use of the weapon or tool in hand (a swing that lands,

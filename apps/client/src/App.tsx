@@ -14,7 +14,8 @@ import type { BuildAccess } from './world/api.js';
 import { FrameFloorWatch, TIER_SETTINGS, gpuClassOf, readGpuRenderer, type GpuClass } from './world/tiers.js';
 import { RoomClient } from './world/room-client.js';
 import { SeatPausedCard, SeatPausedChip, TrialEndedCard } from './world/SeatNotice.js';
-import { FrameLayer } from './frame/FrameLayer.js';
+import { FrameLayer, frameAuthOf } from './frame/FrameLayer.js';
+import { ArenaLayer } from './world/ArenaLayer.js';
 import { SHOP_SAY_EVENT } from './frame/shop-api.js';
 import { SHOPKEEPER, shopSayOffers } from './frame/shop-say.js';
 import { savedTier } from './frame/settings.js';
@@ -888,6 +889,14 @@ export function App(): React.ReactElement {
         <div style={{ pointerEvents: 'auto' }}>
           {/* the title screen holds the whole screen: the menu button and keys step aside like for a dialog */}
           <FrameLayer world={world} identity={identity} lessonOn={lessonOn} teacher={!!teach} dialogOpen={dialogNpc !== null || startOpen} cardOpen={shellCard} />
+          {/* R3227 G13 arena lobby, the gate button at the arena field and the round strip (world/ArenaLayer.tsx) */}
+          {world && !teach ? (
+            <ArenaLayer
+              world={world}
+              auth={frameAuthOf(identity, identity?.kind === 'lesson' ? storedStudentToken() : null)}
+              hidden={startOpen || lessonOn || soloNpc !== null || shellCard}
+            />
+          ) : null}
           {/* The title is the whole screen: no lesson-layer button over it (a ?code= address never opens the title). */}
           {world && teach ? <TeacherBar world={world} session={teach} room={roomClient} onLook={setLessonLook} /> : null}
           {Lesson && !startOpen && !teach ? (

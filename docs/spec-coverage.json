@@ -228,11 +228,19 @@
     "G13": {
       "kind": "screen",
       "title": "아레나 대기실",
-      "status": "missing",
+      "status": "partial",
       "owner": "world",
-      "tests": [],
-      "evidence": [],
-      "note": "아레나 대기실 없음(R3227: 사냥·PvE 전투는 생겼지만 아레나 규칙·대기실·트로피는 없음)"
+      "tests": [
+        "apps/client/src/world/__tests__/arena-r3227.test.tsx::the lobby shows the three rules, who waits and who is ready, my ready switch, the setting and my trophies",
+        "apps/client/src/world/__tests__/arena-r3227.test.tsx::the round strip: rule, clock, Sun : Sky, my hearts; the result with the trophies for my winning team",
+        "apps/edge/src/__tests__/arena-r3227.test.ts::a full round in a family room: the alarm runs the clock, the winner gets trophies from the server, the loser none"
+      ],
+      "evidence": [
+        "apps/client/src/world/ArenaLayer.tsx:1",
+        "apps/client/src/world/arena-props.ts:1",
+        "packages/sim-core/src/arena.ts:1"
+      ],
+      "note": "R3227(기본값 세션 판단 12-06, 되돌릴 수 있음: 방 기본 PvP 는 arena_only, 아레나 첫 규칙은 말로만 싸우기 — 핵심 목표가 자유 회화): 광장 동쪽 풀밭의 입구 문에서 여는 대기실(세 규칙·준비·팀·설정·트로피)과 라운드 띠가 월드에 연결됨, 로컬 wrangler dev + 크롬 실화면 확인. 운영 배포 전이라 운영 e2e(nightly-audit)가 없고, 두 아이가 같은 방에 있어야 열려서 혼자 여는 주소 확인으로는 볼 수 없음"
     },
     "G14": {
       "kind": "screen",
@@ -1942,13 +1950,16 @@
       "tests": [
         "apps/client/src/__tests__/combat-world-r3227.test.ts::the three grades of the docs/03 D9 examples",
         "packages/sim-core/src/__tests__/combat-r3227.test.ts::power 1 / 1.5 / 2.5, wand x1.5 on top, a sentence adds its side effect",
-        "apps/client/src/__tests__/combat-world-r3227.test.ts::the verbs the world acts on are the 12 of the matcher"
+        "apps/client/src/__tests__/combat-world-r3227.test.ts::the verbs the world acts on are the 12 of the matcher",
+        "packages/sim-core/src/__tests__/arena-r3227.test.ts::swings are refused, skills land by grade with the 8 s cooldown and the reach between poses",
+        "packages/sim-core/src/__tests__/arena-r3227.test.ts::take the other flag at its base, bring it home to score; a fall sends a carried flag back"
       ],
       "evidence": [
         "packages/sim-core/src/combat.ts:1",
+        "packages/sim-core/src/arena.ts:1",
         "apps/client/src/world/engine.ts:1"
       ],
-      "note": "R3227: 사냥(적 8종, 네 밴드의 적이 그 밴드 땅에서)·던전(계단 · 방 셋 · 지키는 적 · 무기 상자)·음성 스킬(V, 12동사·3등급·8초)이 월드에 있음. 아레나(G13)·트로피는 별도 PR(아레나 소유자) 몫이고 이 PR 에는 없음. 마이크 인식의 실기기 확인 없음"
+      "note": "R3227: 사냥(적 8종, 네 밴드의 적이 그 밴드 땅에서)·던전(계단 · 방 셋 · 지키는 적 · 무기 상자)·음성 스킬(V, 12동사·3등급·8초)이 월드에 있음. 아레나(팀전·깃발 뺏기·말로만 싸우기, G13 대기실, 트로피)가 월드에 있음(운영 실화면은 배포 뒤). 마이크 인식의 실기기 확인 없음"
     },
     "F10.3.B3": {
       "kind": "flow",
@@ -4465,10 +4476,11 @@
         "packages/sim-core/src/combat.ts:1",
         "packages/sim-core/src/wear.ts:1",
         "apps/edge/src/wear.ts:1",
+        "packages/sim-core/src/arena.ts:1",
         "apps/client/src/frame/menu/BagPanel.tsx:1",
         "packages/content/src/shop-catalog.ts:1"
       ],
-      "note": "R3227: 몬스터 사냥·밴드별 적과 그 땅(하늘섬·정거장·심우주·네더)·던전·무기 주문(상점·제작소)·음성 스킬·수리(비복습 내구도: 쓸수록 닳고 0이면 맨손처럼 약해지며, 가방에서 코인으로 고침 — 영어 수리 문장을 말하면 별 할인, 서버 장부)가 있음. 아직 없음: 아레나(별도 PR)"
+      "note": "R3227: 몬스터 사냥·밴드별 적과 그 땅(하늘섬·정거장·심우주·네더)·던전·무기 주문(상점·제작소)·음성 스킬·수리(비복습 내구도: 쓸수록 닳고 0이면 맨손처럼 약해지며, 가방에서 코인으로 고침 — 영어 수리 문장을 말하면 별 할인, 서버 장부)가 있음. 친구와 대전(아레나 3규칙, 트로피, G13 대기실)도 월드에 있음. 아직 없음: 운영 실화면·실기기 확인"
     },
     "C01.6.경영자": {
       "kind": "promise",
@@ -5956,12 +5968,17 @@
       "status": "partial",
       "owner": "talk",
       "tests": [
-        "packages/converse/src/__tests__/converse.test.ts::WP-302, WP-410, WP-502, WP-508: classifies modes, adjusts levels, matches voice skills <400ms, and filters bubbles"
+        "packages/converse/src/__tests__/converse.test.ts::WP-302, WP-410, WP-502, WP-508: classifies modes, adjusts levels, matches voice skills <400ms, and filters bubbles",
+        "packages/sim-core/src/__tests__/arena-r3227.test.ts::lobby → all ready → 5 s countdown with teams → round → result after 180 s → lobby again",
+        "packages/sim-core/src/__tests__/arena-r3227.test.ts::arena_only: no hits outside a round, arena hits inside; off: no hits and no round starts",
+        "apps/edge/src/__tests__/arena-r3227.test.ts::the PvP setting a child picks in a family room outlives the room emptying (arena_only)"
       ],
       "evidence": [
-        "packages/converse/src/modes-and-levels.ts:123"
+        "packages/converse/src/modes-and-levels.ts:123",
+        "packages/sim-core/src/arena.ts:1",
+        "apps/client/src/world/ArenaLayer.tsx:1"
       ],
-      "note": "음성 스킬 인식 함수(400ms 이하 시험)뿐. 스킬 12종 사용·아레나 3규칙·PvP 설정 화면 없음"
+      "note": "R3227: 아레나 3규칙(3분, 팀전·깃발 뺏기·말로만 싸우기)과 PvP 설정 off·arena_only·on(대기실에서 고름)이 월드·방·서버에 연결됨, 스킬 12종은 사냥·아레나에서 씀. 남은 것: 마이크 인식 지연의 실기기 측정(400ms 수용 기준은 인식 함수 시험뿐)"
     },
     "WP-509": {
       "kind": "wp",

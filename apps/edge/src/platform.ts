@@ -51,6 +51,7 @@ import {
 } from './do-sqlite.js';
 import { EdgePlatformDb, LessonDO, WorldDO, type SqliteExecutor } from './storage.js';
 import { ROOM_CONNECT_PATH, ROOM_TICKET_SCHEMA, buildRoomApp, redeemRoomTicket, routeRoomConnect } from './room.js';
+import { ARENA_SCHEMA, ArenaResultSchema, recordArenaResult, trophiesOf } from './arena.js';
 import { OPS_CARD_ORIGIN, OPS_CARD_SCHEMA, billingOrderCard, enqueueCard, enqueuePendingAutoCloseCards, enqueueRecentStudentDays } from './ops-cards.js';
 
 /**
@@ -298,6 +299,7 @@ export class PlatformDO {
     this.db = new EdgePlatformDb(this.sql);
     this.sql.exec(OPS_SCHEMA);
     this.sql.exec(ROOM_TICKET_SCHEMA);
+    this.sql.exec(ARENA_SCHEMA);
     ensureOperatorLoginSchema(this.sql);
     ensureQuotaSchema(this.sql);
     const blobs = new SqliteBlobStore(this.sql);
@@ -732,11 +734,29 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
     return c.json({ error: 'internal_error' }, 500);
   });
   // The Worker redeems a room ticket here before it hands a WebSocket to the room (room.ts routeRoomConnect).
+  // R325 a live Duo seat: both children play in the payer's family room; R3227 the arena's trophies check the same room
+  const playFamily = (id: string): string | null =>
+    platform.sql.get<{ family_id: string }>(
+      `select g.family_id from seats s join guardians g on g.id = s.payer_id
+       where s.player_id = ? and s.plan = 'duo' and s.status <> 'refunded' and s.starts_at <= ? and s.ends_at > ? order by s.starts_at desc limit 1`,
+      [id, Date.now(), Date.now()]
+    )?.family_id ?? null;
+  const familyRoomOf = (id: string): string | null => {
+    const fam = platform.sql.get<{ family_id: string }>('select family_id from players where id = ?', [id])?.family_id;
+    return fam ? `family-${playFamily(id) ?? fam}` : null;
+  };
   app.post('/internal/room-ticket', async (c) => {
     if (c.req.header('x-lcw-internal') !== 'room') return c.json({ error: 'forbidden' }, 403);
     const body = (await c.req.json().catch(() => ({}))) as { ticket?: unknown };
     const seat = await redeemRoomTicket({ sql: platform.sql, nowMs: () => Date.now(), sha256Hex }, String(body.ticket ?? ''));
     return seat ? c.json(seat) : c.json({ error: 'bad_ticket' }, 403);
+  });
+  // R3227: a room's finished arena round names its winners; the trophies are written here (arena.ts), once per round.
+  app.post('/internal/arena-result', async (c) => {
+    if (c.req.header('x-lcw-internal') !== 'arena') return c.json({ error: 'forbidden' }, 403);
+    const p = ArenaResultSchema.safeParse(await c.req.json().catch(() => null));
+    if (!p.success) return c.json({ error: 'invalid_arena_result' }, 400);
+    return c.json({ ok: true, awarded: recordArenaResult(platform.sql, p.data, Date.now(), familyRoomOf) });
   });
   app.post('/internal/cron', async (c) => {
     if (c.req.header('x-lcw-internal') !== 'cron') return c.json({ error: 'forbidden' }, 403);
@@ -920,6 +940,17 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
   soloWrite('/v1/combat/band', 'invalid_band_request', (b) => ({ band: b.band, y: b.y }));
   soloWrite('/v1/combat/knockout', 'invalid_knockout_request', (b) => ({ request_id: b.request_id }));
   soloWrite('/v1/shop/sell-ore', 'invalid_sell_request', (b) => ({ ore: b.ore, n: b.n, said: b.said, request_id: b.request_id }));
+  // R3227 arena trophies: the child's own total (device or lesson token); the room writes them, never the screen
+  app.get('/v1/arena/trophies', async (c, next) => {
+    if (isOperator(c.req.raw, env.LCW_OPERATOR_TOKEN)) {
+      const pid = c.req.query('player_id') ?? '';
+      if (!pid) return next();
+      return c.json(trophiesOf(platform.sql, pid, Date.now()));
+    }
+    const s = await soloPlayer(c.req.raw);
+    if (!s) return next();
+    return c.json(trophiesOf(platform.sql, s.player_id, Date.now()));
+  });
   // Trades are seen by the people in the same room, and the server names the room from the token exactly as the
   // multi room does (room.ts roomSeatFor): a lesson's room or the family's room, never a name the client sends.
   const tradeRoom = async (req: Request): Promise<string | null> => {
@@ -1265,12 +1296,7 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
       isOperator: (req) => isOperator(req, env.LCW_OPERATOR_TOKEN),
       player: (id) => platform.sql.get<{ nickname: string; family_id: string }>('select nickname, family_id from players where id = ?', [id]) ?? null,
       // a live Duo seat: both children play in the payer's family room (R325)
-      playFamily: (id) =>
-        platform.sql.get<{ family_id: string }>(
-          `select g.family_id from seats s join guardians g on g.id = s.payer_id
-           where s.player_id = ? and s.plan = 'duo' and s.status <> 'refunded' and s.starts_at <= ? and s.ends_at > ? order by s.starts_at desc limit 1`,
-          [id, Date.now(), Date.now()]
-        )?.family_id ?? null,
+      playFamily,
       pass: async (req) => {
         const g = await passVisitor(req);
         return g?.active ? { host_player_id: g.player_id, grant_id: g.grant_id } : null;

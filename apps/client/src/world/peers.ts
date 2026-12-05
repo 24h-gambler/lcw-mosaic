@@ -102,6 +102,20 @@ export class PeerAvatars {
     return best;
   }
 
+  /** R3227 arena: the person's team colours their name plate (null = no team); the CSS is the HUD's (hud.ts). */
+  setTeam(id: string, team: 'a' | 'b' | null): void {
+    const rt = this.peers.get(id);
+    if (!rt) return;
+    if (team) rt.plate.dataset.team = team;
+    else delete rt.plate.dataset.team;
+  }
+
+  /** R3227: where a person stands now (feet), or null when not placed yet. */
+  posOf(id: string): { x: number; y: number; z: number } | null {
+    const rt = this.peers.get(id);
+    return rt?.seen ? { x: rt.pos.x, y: rt.pos.y, z: rt.pos.z } : null;
+  }
+
   /** R326: a hit lands on this person (a short hop on every screen). */
   hurt(id: string): void {
     const rt = this.peers.get(id);

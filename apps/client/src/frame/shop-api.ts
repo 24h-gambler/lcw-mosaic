@@ -8,6 +8,7 @@ import { noteSeatResponse } from '../world/seat.js';
 import { PLOT_REFRESH_EVENT } from '../world/plot-sync.js';
 import { reportServerUnreachable } from './connection.js';
 import type { FrameAuth, Fetch } from './menu/types.js';
+import type { WearBatch, WearSendResult } from './wear.js';
 
 export interface QuestView {
   key: 'talk5' | 'buy_english' | 'build_today' | 'show_build';
@@ -69,7 +70,9 @@ export type ShopError =
   | 'missing'
   | 'owned'
   | 'not_enough'
-  | 'ore_cap';
+  | 'ore_cap'
+  /** R3227 repair: nothing to fix */
+  | 'not_worn';
 export type ShopResult<T> = { ok: true; data: T } | { ok: false; error: ShopError; need?: number; missing?: Array<[number, number]> };
 const REFUSALS: Record<string, ShopError> = {
   short_of_coins: 'short_of_coins',
@@ -79,7 +82,8 @@ const REFUSALS: Record<string, ShopError> = {
   missing: 'missing',
   owned: 'owned',
   not_enough: 'not_enough',
-  ore_cap: 'ore_cap'
+  ore_cap: 'ore_cap',
+  not_worn: 'not_worn'
 };
 
 async function call<T>(auth: FrameAuth, path: string, body: unknown | undefined, f: Fetch | undefined): Promise<ShopResult<T>> {
@@ -186,6 +190,45 @@ export const combatBand = (auth: FrameAuth, band: string, y: number, f?: Fetch) 
   call<{ ok: true; band: string; first: boolean }>(auth, '/v1/combat/band', { band, y: Math.round(y) }, f);
 export const combatKnockout = (auth: FrameAuth, requestId: string, f?: Fetch) =>
   call<{ ok: true; fee: number; coins_total: number }>(auth, '/v1/combat/knockout', { request_id: requestId }, f);
+
+/**
+ * R3227 coin repair (docs/03 D3 수리(비복습 내구도) 정가의 10%, edge wear.ts): the server prices it (list × 10% × worn,
+ * the star discount only when `said` passes a repair line) and takes it from the ledger; a resend of the same request id
+ * pays once. `say_it` = the line did not pass (nothing paid), `short_of_coins` with `need`.
+ */
+export const repairThing = (auth: FrameAuth, itemId: string, requestId: string, said?: SaidLine, f?: Fetch) =>
+  call<{ ok: true; item_id: string; paid: number; stars: number; durability: number; coins_total: number }>(
+    auth,
+    '/v1/items/repair',
+    { item_id: itemId, request_id: requestId, ...(said ? { said } : {}) },
+    f
+  );
+
+/**
+ * R3227 wear: one gathered batch of uses of a thing in hand (frame/wear.ts). No network, 429 or 5xx: `retry` (the same
+ * request id later, the server counts it once); another refusal: `drop`. `keepalive` lets it leave while the window closes.
+ */
+export async function sendWear(auth: FrameAuth, batch: WearBatch, keepalive: boolean, f?: Fetch): Promise<WearSendResult> {
+  if (!auth.token) return { kind: 'drop' };
+  const fx = f ?? ((i: string, x?: RequestInit) => globalThis.fetch(i, x));
+  let res: Response;
+  try {
+    res = await fx('/v1/items/wear', {
+      method: 'POST',
+      keepalive,
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${auth.token}` },
+      body: JSON.stringify(batch)
+    });
+  } catch {
+    if (!keepalive) reportServerUnreachable();
+    return { kind: 'retry' };
+  }
+  if (res.status === 403 && auth.kind === 'child' && (await noteSeatResponse(res))) return { kind: 'drop' };
+  if (res.status === 429 || res.status >= 500) return { kind: 'retry' };
+  if (!res.ok) return { kind: 'drop' };
+  const j = (await res.json().catch(() => ({}))) as { items?: Array<{ durability?: unknown }> };
+  return { kind: 'ok', items: (j.items ?? []).map((t) => ({ durability: typeof t.durability === 'number' ? t.durability : 0 })) };
+}
 
 /**
  * "Say it in English" from the shop window: the App opens the shopkeeper's dialog with this thing's order lines (the

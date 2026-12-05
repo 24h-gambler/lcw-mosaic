@@ -48,6 +48,7 @@ import { creditSoloEarn, mountShopRoutes, ownedCounts } from './shop.js';
 import { mountExploreRoutes } from './explore.js';
 import { mountTalkRoutes, type TalkDeps } from './talk.js';
 import { mountCombatRoutes } from './combat.js';
+import { mountWearRoutes, wearOf } from './wear.js';
 import { OPS_PER_REQUEST_MAX, mineTierOf } from '@lcw/sim-core';
 
 export interface EdgeRuntimeDeps {
@@ -518,7 +519,11 @@ export function createEdgeApp(deps: EdgeRuntimeDeps): Hono {
   app.get('/v1/items', (c) => {
     const playerId = c.req.query('player_id') ?? '';
     if (!playerId) return c.json({ error: 'player_id_required' }, 400);
-    return c.json(listItems(deps.db, deps.worlds.get(c.req.query('world_id') ?? ''), playerId, deps.nowMs()));
+    const worldId = c.req.query('world_id') ?? '';
+    const view = listItems(deps.db, deps.worlds.get(worldId), playerId, deps.nowMs());
+    // R3227 wear: broken or not and the repair prices of the world (wear.ts), next to each thing's durability
+    const index = deps.priceIndex?.(worldId) ?? 1;
+    return c.json({ ...view, items: view.items.map((t) => ({ ...t, ...wearOf(t, index) })) });
   });
   app.post('/v1/items/equip', async (c) => {
     const parsed = ItemEquipBodySchema.safeParse(await c.req.json().catch(() => undefined));
@@ -1070,6 +1075,8 @@ export function createEdgeApp(deps: EdgeRuntimeDeps): Hono {
   mountExploreRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs });
   // R3227 what the world's enemies pay and the hospital takes (combat.ts)
   mountCombatRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs });
+  // R3227 wear of weapons and tools in hand, and the coin repair (wear.ts, docs/03 D3 수리(비복습 내구도))
+  mountWearRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs, priceIndex: deps.priceIndex });
 
   app.get('/v1/reports/:token', (c) => {
     const report = deps.db.openSharedReport(c.req.param('token'), deps.nowMs());

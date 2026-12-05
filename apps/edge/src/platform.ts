@@ -903,6 +903,9 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
   soloRead('/v1/items');
   soloWrite('/v1/items/equip', 'invalid_equip_request', (b) => ({ item_id: b.item_id, to: b.to }));
   soloWrite('/v1/items/use', 'invalid_use_request', (b) => ({ item_key: b.item_key }));
+  // R3227 wear of the weapon or tool in hand (gathered uses) and the coin repair (wear.ts): the child's own things only
+  soloWrite('/v1/items/wear', 'invalid_wear_request', (b) => ({ item_key: b.item_key, uses: b.uses, request_id: b.request_id }));
+  soloWrite('/v1/items/repair', 'invalid_repair_request', (b) => ({ item_id: b.item_id, request_id: b.request_id, said: b.said }));
   // Town shop, daily quests and child-to-child trades (shop.ts, Dan R326 ⑤⑪⑫): the child's own ledger and things only.
   soloRead('/v1/shop');
   soloWrite('/v1/shop/buy', 'invalid_buy_request', (b) => ({ item_key: b.item_key, request_id: b.request_id }));

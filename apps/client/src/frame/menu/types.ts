@@ -25,6 +25,8 @@ export interface MenuPanelProps {
   close(): void;
   /** the bag changed on the server (a move): the HUD hotbar and coins follow */
   syncBag?(): void;
+  /** R3227 wear: send the gathered uses of the thing in hand before reading the bag (its durability bars) */
+  flushWear?(): Promise<void>;
   fetchImpl?: Fetch;
 }
 

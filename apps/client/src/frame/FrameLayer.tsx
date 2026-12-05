@@ -19,6 +19,7 @@ import { frameSettings, graphicsOf, lookSettingsOf, motionReduced, onFrameSettin
 import { startSettingsSync } from './settings-sync.js';
 import { useGauges } from './useGauges.js';
 import { useCombat } from './useCombat.js';
+import { useWear } from './useWear.js';
 import { keyLabel } from './menu/SettingsPanel.js';
 import type { KeyHintLabels } from '../world/strings.js';
 import { OPEN_SHOP_EVENT, OPEN_TRADE_EVENT } from './shop-api.js';
@@ -212,6 +213,8 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
     });
   }, [world]);
 
+  // R3227 wear: uses of the weapon or tool in hand go to the server gathered; worn-out things hit like a bare hand
+  const wear = useWear(teacher ? null : world, auth);
   // The HUD hotbar shows the server's bag (G03): the first five carried things, in the server's order.
   const applyBag = useCallback(
     (v: ItemsView) => {
@@ -220,8 +223,9 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
       world?.setBag?.(bagKeys(v));
       world?.setOwnedTools?.(ownedKeys(v));
       world?.setWorn?.(wornKeys(v));
+      wear.setView(v);
     },
-    [world, lessonOn, auth.kind]
+    [world, lessonOn, auth.kind, wear]
   );
   const syncBag = useCallback(() => {
     if (auth.kind === 'guest') return;
@@ -419,7 +423,7 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
         </div>
       ) : null}
       {menu !== null ? (
-        <PlayerMenu world={world} identity={identity} auth={auth} lessonOn={lessonOn} tab={menu} onTab={open} onClose={close} syncBag={syncBag} />
+        <PlayerMenu world={world} identity={identity} auth={auth} lessonOn={lessonOn} tab={menu} onTab={open} onClose={close} syncBag={syncBag} flushWear={wear.flush} />
       ) : null}
     </>
   );

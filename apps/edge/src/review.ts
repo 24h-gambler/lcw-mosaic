@@ -4,6 +4,7 @@ import {
   FURNITURE_SHOP_GOODS,
   GUIDE_PLACES,
   PHRASE_BANK,
+  SHOP_CATALOG,
   TRADE_SHOP_GOODS,
   UI_STRINGS_KO,
   bankItemKey,
@@ -70,6 +71,8 @@ export function itemKeyOfCard(itemId: string): string {
 }
 
 const NAME_KO = new Map<string, { nameKo: string; emoji: string }>([
+  // R3227: the town shop's things (weapons, tools, armour …) by their catalog name; the older tables below win on a shared key
+  ...SHOP_CATALOG.map((g) => [g.key, { nameKo: g.nameKo, emoji: g.emoji }] as const),
   ...CAFE_MENU.map((d) => [d.key, { nameKo: d.nameKo, emoji: d.emoji }] as const),
   ...FURNITURE_SHOP_GOODS.map((g) => [g.key, { nameKo: g.nameKo, emoji: g.emoji }] as const),
   ...TRADE_SHOP_GOODS.map((g) => [g.key, { nameKo: g.nameKo, emoji: g.emoji }] as const),

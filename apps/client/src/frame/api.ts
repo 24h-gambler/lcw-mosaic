@@ -20,6 +20,10 @@ export interface ThingView {
   socket: SocketName | null;
   durability: number;
   card: { box: number; due: boolean; mastered: boolean } | null;
+  /** R3227 wear (edge wear.ts): it wears with use, it is worn out, and the server's coin repair prices [button/1★, 2★, 3★] */
+  wearable?: boolean;
+  broken?: boolean;
+  repair_prices?: [number, number, number] | null;
 }
 
 export interface ItemsView {
@@ -87,7 +91,13 @@ export function parseThing(v: unknown): ThingView | null {
     location: loc,
     socket,
     durability: num(o.durability, 100),
-    card: c ? { box: num(c.box), due: c.due === true, mastered: c.mastered === true } : null
+    card: c ? { box: num(c.box), due: c.due === true, mastered: c.mastered === true } : null,
+    wearable: o.wearable === true,
+    broken: o.broken === true,
+    repair_prices:
+      Array.isArray(o.repair_prices) && o.repair_prices.length === 3 && o.repair_prices.every((x) => typeof x === 'number' && Number.isFinite(x))
+        ? (o.repair_prices as [number, number, number])
+        : null
   };
 }
 

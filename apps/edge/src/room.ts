@@ -20,7 +20,7 @@
  */
 import { Hono } from 'hono';
 import { recognizeVoiceSkill } from '@lcw/converse';
-import { ArenaCore, ROOM_CLOSE, ROOM_ID_RE, RoomCore, TUNING, cleanRoomName, isPvpMode, type PvpMode, type RoomPose, type RoomRole, type VoiceSkill } from '@lcw/sim-core';
+import { ArenaCore, PVP_DEFAULT_MODE, ROOM_CLOSE, ROOM_ID_RE, RoomCore, TUNING, cleanRoomName, isPvpMode, type PvpMode, type RoomPose, type RoomRole, type VoiceSkill } from '@lcw/sim-core';
 import { OP_SESSION_HEADER } from './operator-login.js';
 
 // ---- minimal workerd types (the repo does not pull @cloudflare/workers-types)
@@ -252,7 +252,7 @@ export class WorldRoomDO {
       pose: m.pose,
       proto: m.proto,
       at: m.poseAt,
-      ...(mode === 'on' ? {} : { pvpOff: true, pvpMode: mode }),
+      ...(mode === PVP_DEFAULT_MODE ? {} : { pvpMode: mode, ...(mode === 'off' ? { pvpOff: true } : {}) }),
       ...(this.roomId ? { room: this.roomId } : {})
     };
   }
@@ -300,7 +300,7 @@ export class WorldRoomDO {
       if (!a?.id) continue;
       const { pvpOff: _old, pvpMode: _m, ...rest } = a;
       const mode = this.core.pvpMode;
-      ws.serializeAttachment(mode === 'on' ? rest : { ...rest, pvpOff: true, pvpMode: mode });
+      ws.serializeAttachment(mode === PVP_DEFAULT_MODE ? rest : { ...rest, pvpMode: mode, ...(mode === 'off' ? { pvpOff: true } : {}) });
     }
   }
 

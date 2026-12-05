@@ -215,7 +215,8 @@ export interface ArenaFlagEvent {
  */
 export class ArenaCore {
   phase: ArenaPhase = 'idle';
-  rule: ArenaRule = 'team';
+  /** the rule a fresh room starts on: talking only (session decision 12-06, reversible in the lobby) — the product's point is speaking */
+  rule: ArenaRule = 'talk';
   startsAt = 0;
   endsAt = 0;
   doneAt = 0;

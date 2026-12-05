@@ -213,15 +213,19 @@ export interface RoomCoreOptions {
   recognize?: (text: string) => VoiceSkill | null;
 }
 
+/** The PvP setting of a room nobody changed (docs/03 D9: free hits only where the guardian or teacher turned them on). */
+export const PVP_DEFAULT_MODE: PvpMode = 'arena_only';
+
 export class RoomCore {
   readonly members = new Map<string, RoomMember>();
   readonly counters: RoomCounters = { joins: 0, full: 0, msgsIn: 0, framesOut: 0, bytesOut: 0, dropped: 0, closedRate: 0 };
   /**
-   * docs/03 D9 PvP setting (R3227). `on` by default in every room (R326, Dan 11-19 "서로 때릴 수 없음" turned the spec's
-   * default `off` on); the teacher's switch is on ↔ off; `arena_only` keeps hits inside arena rounds. Kept in each
+   * docs/03 D9 PvP setting (R3227). `arena_only` by default in every room (session decision 12-06, reversible: the
+   * product's point is talking freely, so a hit between children happens inside an arena round, not anywhere; R326's
+   * free hits are the `on` setting a guardian or teacher may still choose); the teacher's switch is on ↔ off. Kept in each
    * socket's attachment and the room's storage over hibernation.
    */
-  pvpMode: PvpMode = 'on';
+  pvpMode: PvpMode = PVP_DEFAULT_MODE;
   /** R3227 the arena round of this room (null = a lesson room) */
   arena: ArenaCore | null;
   /** frames for everyone that are not the answer to one message (the arena view after a change) */

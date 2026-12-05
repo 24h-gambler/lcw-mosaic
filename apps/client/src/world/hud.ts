@@ -159,6 +159,8 @@ function css(): string {
 .lw-btn:active,.lw-btn.down{box-shadow:${S.shadowPressed};transform:translate(3px,3px)}
 .lw-btn.talk{height:${S.micButtonPx}px;min-width:${S.micButtonPx * 1.6}px;background:${C['brand-d']};color:${C['paper-0']};font-size:calc(${T.scale['body-l'].sizePx}px * var(--lcw-hs,1));display:none}
 .lw-btn.talk.on{display:flex}
+.lw-btn.combat{display:none}
+.lw-btn.combat.on{display:flex}
 .lw-dir{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 800ms}
 .lw-hurt{position:absolute;inset:0;pointer-events:none;opacity:0;box-shadow:inset 0 0 120px 40px ${C.danger};transition:opacity 450ms ease-out}
 .lw-hurt.on{opacity:.55;transition:none}
@@ -250,6 +252,10 @@ export interface HudHandlers {
   onTalk(): void;
   onJump(down: boolean): void;
   onView(): void;
+  /** R3227 combat buttons of the touch layer (docs/08 7.2): hit, hold to guard, hold to say a skill */
+  onAttack?(): void;
+  onGuard?(down: boolean): void;
+  onSkill?(down: boolean): void;
   onStick(dx: number, dz: number, active: boolean): void;
   onLook(dx: number, dy: number): void;
   onSlot(i: number): void;
@@ -358,6 +364,7 @@ export class WorldHud {
   private stick: HTMLDivElement;
   private stickKnob: HTMLElement;
   private talkBtn: HTMLDivElement;
+  private combatBtns: HTMLDivElement[] = [];
   private dirLayer: HTMLDivElement;
   /** R326: a red edge for a moment when the child is hit */
   private hurtLayer: HTMLDivElement;
@@ -575,6 +582,28 @@ export class WorldHud {
     this.chipObs?.observe(this.talkBtn);
     this.talkBtn.style.bottom = '160px';
     tapOnly(this.talkBtn, () => this.h.onTalk(), (dx, dy) => this.h.onLook(dx, dy));
+    // R3227 combat: shown only while an enemy is near or a ranged weapon is in hand (setCombatTouch)
+    const combatBtn = (label: string, right: number, bottom: number, down: () => void, up?: () => void): void => {
+      const b = el('div', 'lw-btn combat', this.touch);
+      b.textContent = label;
+      b.style.right = `${right}px`;
+      b.style.bottom = `${bottom}px`;
+      b.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        b.classList.add('down');
+        down();
+      });
+      const end = (): void => {
+        b.classList.remove('down');
+        up?.();
+      };
+      b.addEventListener('pointerup', end);
+      b.addEventListener('pointercancel', end);
+      this.combatBtns.push(b);
+    };
+    combatBtn(W.attack, 24, 172, () => this.h.onAttack?.());
+    combatBtn(W.skillBtn, 24, 244, () => this.h.onSkill?.(true), () => this.h.onSkill?.(false));
+    combatBtn(W.guardUp, 96, 244, () => this.h.onGuard?.(true), () => this.h.onGuard?.(false));
     this.bindTouch();
 
     this.fade = el('div', 'lw-fade', this.root);
@@ -1366,6 +1395,11 @@ export class WorldHud {
     this.dirLayer.className = `lw-dir${kind ? ` on ${kind}` : ''}`;
     this.weather = kind === 'snow' ? 'snow' : 'clear';
     this.clockKey = '';
+  }
+
+  /** R3227: the hit / skill / guard buttons of the touch layer show while a fight is near. */
+  setCombatTouch(on: boolean): void {
+    for (const b of this.combatBtns) b.classList.toggle('on', on);
   }
 
   /** R326 play fighting: the red edge of a hit (fades out by itself). */

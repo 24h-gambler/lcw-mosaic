@@ -244,3 +244,13 @@ export interface DialogPanelProps {
 - **선생님 거래**는 수업 쪽 `/v1/lesson/trade`(`lesson-trade.ts`, `TradeWindow`)가 따로 맡고, 학생↔학생 거래창(`frame/menu/ShopPanel.tsx` Trade)은 같은 대화 마이크 부품(`dialog/mic-controller.ts`, `createDialogSpeechEngine`)과 입력 대체를 씁니다.
 - **산 블록 묶음 → 짓기 재고(R326, 붙임)**: 서버가 `GET /v1/plot`(친구 패스·읽기 전용 좌석이 아닐 때, 게이트가 `unpack=1` 을 붙임)과 `POST /v1/plot/ops`(그 묶음 일을 처리한 뒤, 응답에 `unpacked` 개수) 때마다 그 아이의 가방·핫바·상자에 있는 `mat_<block>` 물건(`items`)을 한 트랜잭션으로 지우고 `plot_inv` 에 블록 `count` 개를 넣습니다(`apps/edge/src/plot.ts` `unpackShopBlocks`). 개수는 저장된 spec 이 아니라 `SHOP_CATALOG` 에서 읽고, 지운 물건이라 두 번 풀리지 않으며 일지에 `system` `unpack` 으로 남습니다. 넣는 곳은 손(핫바)이 먼저입니다: 같은 블록 칸 → 빈 칸 → 손이 가득하고 그 블록이 없으면 마지막 칸 묶음을 상자로 보내고 그 칸에 넣습니다(잃는 것 없음, sim-core `stowInInventory`). 클라는 블록 묶음을 산 뒤 `lcw:plot-refresh` 를 보내고(`frame/shop-api.ts` `buyThing`) 월드가 땅을 다시 읽어 핫바를 바꿉니다(`plot-sync.ts` `refresh`).
 - **음식·물·가게 카운터(R326 월드 입력 레인, 붙음)**: 음식·물은 `frame/gauges.ts refillOf` 가 `shopItem(key).food {hunger,thirst}` 를 그대로 게이지에 더합니다(목록에 없는 옛 낱말 물건은 전처럼 이름으로). 무역 가게 카운터(`TRADE_COUNTER`, sim-core town.ts)를 좌·우클릭·톡·`E` 하면 `lcw:open-shop {cat}`(선반 물건으로 갈래), 십자선의 다른 아이를 `E`·우클릭하거나 폰에서 0.6초 길게 누르면 `lcw:open-trade {peerId,name}`(좌클릭·짧은 톡은 때리기 놀이, 선생님 화면은 보내지 않음). `peerId`·`name` 은 누른 친구이며 지금 FrameLayer 는 Trade 탭만 엽니다(받는 쪽 연결은 경제 레인).
+
+## 10. 전투 → 화면·서버 (R3227, `packages/sim-core/src/combat.ts`, `apps/edge/src/combat.ts`, 월드 소유)
+
+수치는 `TUNING.combat` 한 곳(docs/03 D9). 코인·치료비는 서버 장부만 정하고 화면 값은 믿지 않습니다(AGENTS 4.7).
+
+- `POST /v1/combat/kill {enemy, request_id(8–48자)}` → 201 `{ok, enemy, paid, drop, coins_total}`. `paid`는 표의 드롭 코인(슬라임 5 … 공허 파편 150)에서 그날(KST) 400코인 상한의 남은 몫을 넘지 않습니다. 같은 `request_id` 재전송은 `repeated: true`로 한 번만, 다른 적에 같은 id는 409 `request_reused`, 모르는 적 404 `unknown_enemy`, 분당 20마리를 넘으면 429 `too_fast`, 상한이 차면 200 `{paid: 0, capped: true}`. 장부 사유 `combat:<enemy>`, ref `kill:<request_id>`.
+- `POST /v1/combat/knockout {request_id}` → `{ok, fee, coins_total}`. `fee = min(100, floor(소지 코인 × 5%))`, 장부 사유 `hospital`, ref `ko:<request_id>`(한 번), 분당 3번까지(넘으면 429). 코인이 0이면 `fee: 0`으로 아무것도 빼지 않습니다.
+- 기기 토큰 게이트(`platform.ts`)가 `player_id`·`world_id`를 토큰에서 채웁니다(두 길 모두 `soloWrite`).
+- 월드 → 껍데기(`world/api.ts`, 선택): `setWorn(sockets)` 입은 방어구, `onDamage(cb(pct, hp))` 적이 아이를 때림(방어구·방어 반영 후, 게이지가 체력을 깎음), `onEnemyDown(cb(kind))` 적이 쓰러짐(껍데기가 `/v1/combat/kill`), `onHeal`, `dizzy(sec)`, `castSkill(text)`, `attackNow()`, `getStats().combat`.
+- 쓰러짐 길: 게이지 체력 0 → `useGauges` `rest('defeated')` → 광장 귀환(`restAtSquare`) + `useCombat.defeat` = `world.dizzy(30)` + `/v1/combat/knockout`.

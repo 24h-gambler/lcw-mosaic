@@ -238,6 +238,8 @@ export const TUNING = {
     } as Record<string, { reachM: number; cooldownSec: number; ranged: boolean; ammo?: string }>,
     /** shop item keys that are a weapon (the old 'sword' of the shop is the wooden one) */
     weaponAlias: { sword: 'wood_sword' } as Record<string, string>,
+    /** one bought pack of ammo (shop 'arrows' / 'pebbles') holds this many shots */
+    ammoPack: { arrow: 20, pebble: 30 } as Record<string, number>,
     /** a shot flies this fast (m/s) and lives this long (s) */
     projectileSpeed: 26,
     projectileLifeSec: 1.4,

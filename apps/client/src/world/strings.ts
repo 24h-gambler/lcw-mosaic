@@ -63,6 +63,17 @@ const WORLD_STRINGS_KO = {
   pvpOffNow: '선생님이 때리기 놀이를 껐어요',
   hurt: '아야! 맞았어요',
   knockedOut: '쓰러졌어요! 광장에서 다시 일어나요',
+  defeated: '쓰러졌어요! 병원에서 깨어났어요. 잠깐 어지러워요',
+  hospitalFee: (n: number): string => `치료비 ${n}코인`,
+  attack: '공격',
+  skillBtn: '말하기 기술',
+  guardUp: '막는 중',
+  noAmmo: '화살이나 돌멩이가 다 떨어졌어요. 상점에서 사요',
+  skillWait: '조금 있다가 다시 말할 수 있어요',
+  skillListen: '말해 보세요! (예: Freeze the slime!)',
+  skillMissed: '기술 낱말로 시작해 보세요 (freeze, burn, push …)',
+  skillMicOff: '마이크를 켤 수 없어요',
+  enemyDown: (item: string, coins: number): string => `${item} ${coins > 0 ? `+${coins}코인` : ''}`.trim(),
   drankWater: '꿀꺽! 물을 마셨어요',
   lookHint: '걷기 키(W·A·S·D)나 화면을 한 번 누르면 마우스로 둘러봐요 · Esc 로 풀어요',
   resumeHint: '계속하려면 화면이나 W·A·S·D 를 한 번 눌러요',
@@ -191,6 +202,17 @@ const WORLD_STRINGS_EN: typeof WORLD_STRINGS_KO = {
   pvpOffNow: 'The teacher turned play fighting off',
   hurt: 'Ouch! You got hit',
   knockedOut: 'Knocked out! You get up again at the square',
+  defeated: 'You fell! You woke up at the hospital. A little dizzy',
+  hospitalFee: (n: number): string => `Hospital: ${n} coins`,
+  attack: 'Hit',
+  skillBtn: 'Say a skill',
+  guardUp: 'Guarding',
+  noAmmo: 'Out of arrows or pebbles. Buy more at the shop',
+  skillWait: 'You can say another one in a moment',
+  skillListen: 'Say it! (like: Freeze the slime!)',
+  skillMissed: 'Start with a skill word (freeze, burn, push ...)',
+  skillMicOff: 'The microphone is not on',
+  enemyDown: (item: string, coins: number): string => `${item} ${coins > 0 ? `+${coins} coins` : ''}`.trim(),
   drankWater: 'Gulp! You drank some water',
   lookHint: 'Press a walk key (W A S D) or click once to look around with the mouse · Esc frees it',
   resumeHint: 'Press once to go on: click or W A S D',
@@ -562,6 +584,17 @@ const ITEM_NAMES_KO_EN: Record<string, string> = {
   gift: 'a gift'
 };
 export const ITEM_NAMES_KO = biTable(ITEM_NAMES_KO_EN, ITEM_NAMES_KO_SRC);
+
+/** R3227 docs/03 D9 enemies and what they drop (the notice when one falls). */
+const ENEMY_NAMES_KO_SRC: Record<string, string> = {
+  slime: '슬라임', bat: '박쥐', scorpion: '모래 전갈', ice_golem: '얼음 골렘', lava_spirit: '용암 정령', cloud_jellyfish: '구름 해파리', broken_drone: '고장 난 드론', void_fragment: '공허 파편',
+  jelly: '젤리', bat_wing: '날개 조각', stinger: '독침', ice_core: '얼음 핵', ember_crystal: '불씨 결정', cloud_thread: '구름 실', circuit: '회로', shard_piece: '파편 조각'
+};
+const ENEMY_NAMES_KO_EN: Record<string, string> = {
+  slime: 'a slime', bat: 'a bat', scorpion: 'a sand scorpion', ice_golem: 'an ice golem', lava_spirit: 'a lava spirit', cloud_jellyfish: 'a cloud jellyfish', broken_drone: 'a broken drone', void_fragment: 'a void shard',
+  jelly: 'jelly', bat_wing: 'a bat wing', stinger: 'a stinger', ice_core: 'an ice core', ember_crystal: 'an ember crystal', cloud_thread: 'cloud thread', circuit: 'a circuit', shard_piece: 'a shard piece'
+};
+export const ENEMY_NAMES = biTable(ENEMY_NAMES_KO_EN, ENEMY_NAMES_KO_SRC);
 
 /** What an NPC says when tapped and no dialog module is attached (target language, docs/12 7장 voice is the dialog domain's). */
 export const NPC_GREETINGS_EN: Record<string, string> = {

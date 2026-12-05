@@ -67,6 +67,8 @@ export interface WorldStats {
   arrival?: { scene: SceneId; groundMs: number };
   /** building on my plot (headless checks): mode, carried stacks, sync queue, current aim, last room check */
   build?: Record<string, unknown>;
+  /** R3227 combat (docs/03 D9): enemies near, kills, swings, shots, hurts, the weapon in hand, guard, dizzy, ammo left */
+  combat?: { alive: number; kinds: string[]; kills: number; swings: number; shots: number; hurts: number; skills: number; spawned: number; weapon: string; guarding: boolean; dizzy: boolean; arrows: number; pebbles: number };
   /**
    * Talking to NPCs (R2625 real-play check): the NPC E would talk to, the goal NPC (errand step), whether the talk prompt
    * shows, NPCs talked to in this visit, talks opened by E / the talk button and by a click or tap.
@@ -81,7 +83,7 @@ export interface WorldStats {
    */
   npcScene?: Array<{ id: string; inScene: boolean; shown: boolean; meshes: number; x: number; y: number; z: number; dist: number }>;
   /** Jumps pressed, jumps nobody pressed, whole-block climbs without a jump, the eye height of body and camera. */
-  motion?: { jumps: number; unpressedJumps: number; autoClimbs: number; autoJump: boolean; bodyY: number; camY: number };
+  motion?: { jumps: number; unpressedJumps: number; autoClimbs: number; autoJump: boolean; bodyY: number; camY: number; lastJump?: { body: number; cam: number; n: number } | null };
 }
 
 /** What the gauge rows show (0..100 each). `cold`: the warmth row shows (it is cold here or warmth is not full). */
@@ -216,6 +218,22 @@ export interface WorldHandle {
    * 3 x 3 sectors), the walkable places, and where the player stands. World coordinates in metres.
    */
   getMap?(): WorldMapInfo;
+  /**
+   * R3227 combat (docs/03 D9). `setWorn`: what the child wears by socket (the frame reads the bag); armour of the head,
+   * body and feet pieces is taken off every hit. `onDamage`: an enemy hurt the child (health bar percent, health points):
+   * the gauges take it. `onEnemyDown`: an enemy of this kind fell: the frame asks the server for the drop's coins.
+   * `onHeal`: a voice skill heals (percent of the bar). `dizzy`: walking is slower for `sec` seconds (the hospital).
+   * `castSkill`: a voice skill from a line of text (V does this from the microphone). `attackNow`: one attack at the crosshair.
+   */
+  setWorn?(sockets: Readonly<Record<string, string | null>>): void;
+  onDamage?(cb: (pct: number, hp: number) => void): () => void;
+  onEnemyDown?(cb: (kind: string) => void): () => void;
+  onHeal?(cb: (pct: number) => void): () => void;
+  dizzy?(sec: number): void;
+  castSkill?(text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean };
+  attackNow?(): void;
+  /** Headless tools only (?shots=1): put an enemy in front of the child, list them, clear them, set the hour. */
+  debugCombat?: { spawn(kind: string, dx?: number, dz?: number): boolean; clear(): void; enemies(): Array<{ id: string; kind: string; hp: number; x: number; y: number; z: number }>; hour(h: number): void };
   /** Headless screenshot tools only: stand at (x, z), look along yaw (first person pitch 0.3 = level), at an hour. */
   debugPose?(p: { x: number; z: number; y?: number; exact?: boolean; yaw: number; pitch?: number; hour?: number }): void;
   /**

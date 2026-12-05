@@ -4,7 +4,10 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, lootChestAt, mineTierOf, parseRef, pickTier, toolBreakSeconds, type ItemRef, type PlotOp } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
+import { recognizeVoiceSkill } from '@lcw/converse';
+import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
+import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
 import { SCENE_IDS } from './api.js';
 import { atlasSteps, TILE_PX } from './atlas.js';
@@ -26,7 +29,7 @@ import { tileAverageColor } from './atlas.js';
 import { Sfx } from './sfx.js';
 import { onPageActivation } from '../audio/runtime.js';
 import { Sky } from './sky.js';
-import { BLOCK_NAMES_KO, ITEM_NAMES_KO, NPC_GREETINGS_EN, PLACE_NAMES_KO, SCENE_TITLES_KO, WORLD_STRINGS as W, type OpenPlace, npcName, welcomeBackEn, buildHelpDesktopFor, buildHelpGuestDesktopFor, buildHelpWorldDesktopFor, DEFAULT_KEY_HINTS, type KeyHintLabels, worldSay } from './strings.js';
+import { BLOCK_NAMES_KO, ENEMY_NAMES, ITEM_NAMES_KO, NPC_GREETINGS_EN, PLACE_NAMES_KO, SCENE_TITLES_KO, WORLD_STRINGS as W, type OpenPlace, npcName, welcomeBackEn, buildHelpDesktopFor, buildHelpGuestDesktopFor, buildHelpWorldDesktopFor, DEFAULT_KEY_HINTS, type KeyHintLabels, worldSay } from './strings.js';
 import { PlotBuilder, type Aim, type BuildReason, type CellChange } from './build.js';
 import { BuildHud, BuildIcons, refNameKo } from './build-hud.js';
 import { BuildView } from './build-view.js';
@@ -51,6 +54,8 @@ const PLAYER_LOOK: NpcLook = { skin: 0xf2c7a5, hair: 0x2a2320, shirt: 0x3fa9f5, 
 export const TALK_RANGE = 3.6;
 /** a hand turn of the view holds off the walk's own view pull and arrival turn this long (ms) */
 const LOOK_HOLD_MS = 800;
+/** a jump press still counts this long after it began, until the body is off the ground (R3227, slow frames) */
+const JUMP_BUFFER_MS = 160;
 /** within this of a scene's standing spot the child is visiting that scene (m) */
 const VISIT_R = 10;
 const CAM_DIST_DEFAULT = 6.2;
@@ -184,6 +189,9 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   let autoJump = false;
 
   // ---- HUD first so the loading card shows while the town is built.
+  /** R3227: when a jump press began (ms): a tap shorter than one frame of a slow device is still a jump */
+  let jumpPressedAt = -1e9;
+  const jumpTrack: { from: { body: number; cam: number; bodyMax: number; camMax: number } | null; last: { body: number; cam: number; n: number } | null } = { from: null, last: null };
   const input = { fwd: 0, side: 0, run: false, jump: false, stickX: 0, stickZ: 0, stick: false, keys: new Set<string>() };
   // docs/08 7.1 (Dan 11-16 09:20): first person by default, F5 third person, Tab the mirror
   let camMode: CamMode = DEFAULT_CAM_MODE;
@@ -198,9 +206,13 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   const hud = new WorldHud(hudParent, {
     onTalk: () => tryTalk(),
     onJump: (down) => {
+      if (down) jumpPressedAt = performance.now();
       input.jump = down;
     },
     onView: () => cycleView(),
+    onAttack: () => attackAt(viewW / 2, viewH / 2),
+    onGuard: (down) => guardOn(down),
+    onSkill: (down) => (down ? startSkillVoice() : stopSkillVoice()),
     onStick: (dx, dz, active) => {
       input.stickX = dx;
       input.stickZ = dz;
@@ -965,6 +977,7 @@ ${line(s.help)}` : line(s.text), 4000);
     // Esc frees the mouse (the browser does it too; a key the page sends itself does not reach the browser)
     if (e.code === 'Escape' && locked()) document.exitPointerLock?.();
     if (e.code === 'KeyE') tryTalk();
+    if (e.code === 'KeyV' && !e.repeat && !paused) startSkillVoice();
     if (e.code.startsWith('Digit') && !paused) {
       const n = Number(e.code.slice(5)) - 1;
       if (n >= 0 && n < 5) {
@@ -973,11 +986,13 @@ ${line(s.help)}` : line(s.text), 4000);
         slotPicked(n);
       }
     }
+    if (e.code === 'Space' && !e.repeat) jumpPressedAt = performance.now();
     // Space jumps; keep the page from scrolling only when nothing on the page has focus (or the canvas has).
     if (e.code === 'Space' && (!t || t === document.body || t === document.documentElement || t === canvas)) e.preventDefault();
   };
   const keyUp = (e: KeyboardEvent): void => {
     input.keys.delete(e.code);
+    if (e.code === 'KeyV') stopSkillVoice();
   };
   /** A new view: the mirror starts looking at the child's face (its yaw is the camera's, see the walk above). */
   function enterView(): void {
@@ -1231,6 +1246,8 @@ ${line(s.help)}` : line(s.text), 4000);
    * talks, R2861①), the shop counter, then a block to place (where building is on), then the thing in hand
    */
   const rightAction = (e: PointerEvent): void => {
+    // R3227: with an enemy close the right button is the guard (held), not a use
+    if (enemiesNear(14) && !lessonMode) return guardOn(true);
     if (waterAt(e.clientX, e.clientY)) return sip();
     const friend = peerAt(e.clientX, e.clientY);
     const n = npcAt(e.clientX, e.clientY);
@@ -1248,6 +1265,260 @@ ${line(s.help)}` : line(s.text), 4000);
     if (shelf !== null) return openShop(shelf);
     if (buildActive) return buildPress(e, 'place');
     useHeld();
+  };
+
+
+  // ---- R3227 combat (docs/03 D9): weapons in hand, the enemies of the table, guard, voice skills on V. The rules are
+  // sim-core combat.ts; the child's health is the gauges' (onDamage), coins are the server's (onEnemyDown -> /v1/combat/kill).
+  const wornNow: Record<string, string | null> = {};
+  let ownedNow: string[] = [];
+  let combatHurtUntil = 0;
+  let skillShieldUntil = 0;
+  let dizzyUntil = 0;
+  let lastSwingAt = -1e9;
+  let lastSkillAt = -1e9;
+  let guarding = false;
+  let spawnBucket = -1;
+  let voiceSession: SpeechSession | null = null;
+  let combatTouchOn = false;
+  const combatCounts = { kills: 0, swings: 0, shots: 0, hurts: 0, skills: 0, spawned: 0 };
+  const downListeners = new Set<(kind: string) => void>();
+  const damageListeners = new Set<(pct: number, hp: number) => void>();
+  const healListeners = new Set<(pct: number) => void>();
+  const skillLight = new THREE.PointLight(0xfff0c0, 0, 16);
+  scene.add(skillLight);
+  let lightUntil = 0;
+  const AMMO_KEY = 'lcw.ammoUsed';
+  const ammoUsed: Record<string, number> = (() => {
+    try {
+      return JSON.parse(localStorage.getItem(AMMO_KEY) ?? '{}') as Record<string, number>;
+    } catch {
+      return {};
+    }
+  })();
+  const AMMO_ITEM: Record<string, string> = { arrow: 'arrows', pebble: 'pebbles' };
+  const ammoLeft = (a: string): number => Math.max(0, ownedNow.filter((k) => k === AMMO_ITEM[a]).length * (TUNING.combat.ammoPack[a] ?? 0) - (ammoUsed[a] ?? 0));
+  const useAmmo = (a: string): void => {
+    ammoUsed[a] = (ammoUsed[a] ?? 0) + 1;
+    try {
+      localStorage.setItem(AMMO_KEY, JSON.stringify(ammoUsed));
+    } catch {
+      /* private mode: the count stays for this visit */
+    }
+  };
+  const isSolid = (x: number, y: number, z: number): boolean => collideHeight(blockAt(x, y, z)) > 0;
+  const enemies = new EnemyField({
+    hurt: (e, hp, fx, fz) => {
+      const now = performance.now();
+      if (now < combatHurtUntil || now < skillShieldUntil || now < myHitShieldUntil) return;
+      combatHurtUntil = now + TUNING.combat.hurtGapMs;
+      const dmg = hitOnChild(hp, armourSum(wornNow), guarding);
+      const d = Math.hypot(body.x - fx, body.z - fz) || 1;
+      body.vx += ((body.x - fx) / d) * TUNING.combat.hitKnockback * (guarding ? 0.4 : 1);
+      body.vz += ((body.z - fz) / d) * TUNING.combat.hitKnockback * (guarding ? 0.4 : 1);
+      if (body.onGround) body.vy = TUNING.gauges.pvpKnockUp * 0.7;
+      hud.hurt();
+      sfx.play('body.land', { pitch: guarding ? -2 : 4 });
+      combatCounts.hurts++;
+      void e;
+      for (const cb of damageListeners) cb(hpToPct(dmg), dmg);
+    },
+    floorAt: (x, z, fromY) => floorFrom(blockAt, x, z, fromY, fromY - 24),
+    solidAt: isSolid,
+    burst: (x, y, z, c, n, speed, size, life) => {
+      if (!reduceMotion || n > 8) effects.burst(x, y, z, new THREE.Color(c), reduceMotion ? Math.ceil(n / 3) : n, speed, size, life);
+    },
+    sound: (name) => sfx.play(name === 'down' ? 'item.get' : 'blk.dig', { pitch: name === 'down' ? 4 : 6 })
+  });
+  scene.add(enemies.root);
+  const fell = (e: Enemy): void => {
+    enemies.poof(e);
+    enemies.remove(e);
+    combatCounts.kills++;
+    for (const cb of downListeners) cb(e.kind);
+  };
+  const enemyCbs = {
+    shotHit: (e: Enemy, dmg: number) => {
+      if (enemies.damage(e, dmg)) fell(e);
+    },
+    burnFell: (e: Enemy) => fell(e)
+  };
+  const enemiesNear = (m: number): boolean => {
+    for (const e of enemies.enemies.values()) if (Math.hypot(e.x - body.x, e.z - body.z) < m) return true;
+    return false;
+  };
+  /**
+   * A press at (cx, cy) as an attack with the weapon in hand. True = the press was an attack (the build break does not
+   * start): a melee weapon with an enemy in reach at the crosshair (or close in front), or any shot of a bow / slingshot.
+   */
+  const attackAt = (cx: number, cy: number): boolean => {
+    if (lessonMode || paused || attract) return false;
+    const weapon = weaponInHand(heldKey);
+    const kit = weaponKit(weapon);
+    const now = performance.now();
+    const ray = rayAt(cx, cy);
+    if (kit.ranged) {
+      if (now - lastSwingAt < kit.cooldownSec * 1000) return true;
+      const ammo = kit.ammo ?? 'arrow';
+      if (ammoLeft(ammo) <= 0) {
+        hud.notice(W.noAmmo, 2600);
+        return true;
+      }
+      lastSwingAt = now;
+      useAmmo(ammo);
+      combatCounts.shots++;
+      hands.swing();
+      sfx.play('blk.place', { pitch: 10 });
+      // aim at the enemy on the crosshair when there is one (a small help for small hands), else along the view
+      const pick = enemies.pick(ray, kit.reachM + camDist + 4);
+      const from = new THREE.Vector3(body.x, body.y + body.stepOffset + 1.4, body.z);
+      const dir = new THREE.Vector3();
+      if (pick) dir.set(pick.enemy.x - from.x, pick.enemy.y + enemyHeight(pick.enemy.kind) * 0.5 - from.y, pick.enemy.z - from.z).normalize();
+      else dir.copy(ray.direction);
+      enemies.shoot(from, dir, hitOnEnemy(weapon), ammo);
+      return true;
+    }
+    // melee: the enemy on the crosshair within reach, else the nearest one in front within reach
+    let target: Enemy | null = null;
+    const pick = enemies.pick(ray, kit.reachM + camDist + 6);
+    if (pick && Math.hypot(pick.enemy.x - body.x, pick.enemy.z - body.z) <= kit.reachM + enemyRadius(pick.enemy.kind)) target = pick.enemy;
+    if (!target) {
+      let bestD = Infinity;
+      for (const e of enemies.enemies.values()) {
+        const dx = e.x - body.x;
+        const dz = e.z - body.z;
+        const d = Math.hypot(dx, dz);
+        if (d > kit.reachM + enemyRadius(e.kind) * 0.5 || Math.abs(wrapAngle(Math.atan2(dx, dz) - viewYaw())) > 0.6) continue;
+        if (d < bestD) {
+          bestD = d;
+          target = e;
+        }
+      }
+    }
+    if (!target) return false;
+    if (now - lastSwingAt < kit.cooldownSec * 1000) return true;
+    lastSwingAt = now;
+    combatCounts.swings++;
+    hands.swing();
+    const d = Math.hypot(target.x - body.x, target.z - body.z) || 1;
+    target.x += ((target.x - body.x) / d) * 0.5;
+    target.z += ((target.z - body.z) / d) * 0.5;
+    if (enemies.damage(target, hitOnEnemy(weapon))) fell(target);
+    return true;
+  };
+  /** the guard goes up while the right button is held with an enemy close (it replaces the right click's other uses then) */
+  const guardOn = (on: boolean): void => {
+    if (on === guarding) return;
+    guarding = on;
+    if (on) hud.notice(W.guardUp, 600);
+  };
+  /** Voice skills (V): the enemies in front, within reach of the skill, take what the verb does. */
+  const skillTargets = (reach: number): Enemy[] =>
+    [...enemies.enemies.values()].filter((e) => {
+      const dx = e.x - body.x;
+      const dz = e.z - body.z;
+      return Math.hypot(dx, dz) <= reach + enemyRadius(e.kind) && Math.abs(wrapAngle(Math.atan2(dx, dz) - viewYaw())) < 1.2;
+    });
+  const castSkill = (text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean } => {
+    const m = recognizeVoiceSkill(text);
+    const sk = m.matched && m.verb && m.grade ? { verb: m.verb, grade: m.grade } : null;
+    if (!sk) {
+      hud.notice(W.skillMissed, 2600);
+      return { cast: false };
+    }
+    const now = performance.now();
+    const ready = skillReady(lastSkillAt, now);
+    if (!ready.ready) {
+      hud.notice(W.skillWait, 2200);
+      return { cast: false, wait: true };
+    }
+    lastSkillAt = now;
+    combatCounts.skills++;
+    const fx = skillEffect(sk, weaponInHand(heldKey));
+    const targets = skillTargets(fx.reachM);
+    const col = new THREE.Color(({ freeze: 0x9ad8ff, burn: 0xff8a3a, push: 0xffffff, pull: 0xc9a0ff, heal: 0x6fe08a, shield: 0x7ab8ff, jump: 0xfff3a0, light: 0xffe08a, call: 0xffa0d0, break: 0xb0b0b0, slow: 0x8fa8ff, hide: 0x7a7a8c } as Record<string, number>)[sk.verb] ?? 0xffffff);
+    effects.burst(body.x, body.y + 1.2, body.z, col, fx.bonus ? 40 : 22, 4, 0.14, 0.9);
+    sfx.play('item.get', { pitch: 2 + Math.round(fx.power * 2) });
+    hands.swing();
+    for (const e of targets) {
+      if (sk.verb === 'freeze') e.frozen = fx.seconds;
+      else if (sk.verb === 'slow') e.slowed = fx.seconds;
+      else if (sk.verb === 'burn') {
+        e.burning = 3;
+        if (fx.damage > 0 && enemies.damage(e, fx.damage)) fell(e);
+      } else if (sk.verb === 'push' || sk.verb === 'pull') {
+        const dx = e.x - body.x;
+        const dz = e.z - body.z;
+        const d = Math.hypot(dx, dz) || 1;
+        const k = (sk.verb === 'push' ? 1 : -1) * Math.min(fx.distance * 0.5, 6) / d;
+        e.x += dx * k;
+        e.z += dz * k;
+      } else if (sk.verb === 'call') {
+        if (enemies.damage(e, 2 * fx.count)) fell(e);
+      }
+    }
+    if (sk.verb === 'heal') for (const cb of healListeners) cb(fx.healPct);
+    else if (sk.verb === 'shield') skillShieldUntil = now + fx.seconds * 1000;
+    else if (sk.verb === 'jump') body.vy = Math.min(14, 8 + fx.power * 2);
+    else if (sk.verb === 'light') lightUntil = now + fx.seconds * 1000;
+    else if (sk.verb === 'hide') enemies.hiddenUntil = now / 1000 + fx.seconds;
+    else if (sk.verb === 'break') {
+      const a = aimAt(viewW / 2, viewH / 2);
+      if (a && buildActive) doBreak(a.hit);
+    }
+    return { cast: true, verb: sk.verb, grade: sk.grade, power: fx.power, targets: targets.length };
+  };
+  const startSkillVoice = (): void => {
+    if (voiceSession || lessonMode || paused || attract) return;
+    if (!skillReady(lastSkillAt, performance.now()).ready) {
+      hud.notice(W.skillWait, 2200);
+      return;
+    }
+    const eng = createBrowserSpeechEngine();
+    if (!eng.availability().ok) {
+      hud.notice(W.skillMicOff, 2600);
+      return;
+    }
+    hud.notice(W.skillListen, 4000);
+    voiceSession = eng.start({
+      onInterim: () => undefined,
+      onEnd: (r) => {
+        voiceSession = null;
+        if (r?.transcript) castSkill(r.transcript);
+      },
+      onError: () => {
+        voiceSession = null;
+        hud.notice(W.skillMicOff, 2600);
+      }
+    });
+  };
+  const stopSkillVoice = (): void => voiceSession?.stop();
+  const probeSpot = (x: number, z: number, aroundY: number): SpawnSpot | null => probeColumn(blockAt, x, z, aroundY);
+  const worldSeed = (): number => hashSeedToUint32(builder.worldTag || 'solo', 'combat');
+  const combatTick = (dt: number, now: number): void => {
+    const play = !paused && !attract && !lessonMode;
+    if (lessonMode && enemies.alive > 0) enemies.clear();
+    if (play) {
+      const bucket = Math.floor(Date.now() / (TUNING.combat.spawn.bucketSec * 1000));
+      if (bucket !== spawnBucket) {
+        spawnBucket = bucket;
+        const night = sky.hour < 5 || sky.hour > 19;
+        for (const sp of planSpawns({ seed: worldSeed(), bucket, player: { x: body.x, y: body.y, z: body.z }, night, alive: enemies.alive, probe: probeSpot, safe: inTownMap })) {
+          if (enemies.add(sp, '')) combatCounts.spawned++;
+        }
+        enemies.despawnFar(body.x, body.z);
+      }
+    }
+    const canHurt = play && now >= myHitShieldUntil;
+    if (enemies.alive > 0 || enemies.shots.length > 0) enemies.update(dt, { x: body.x, y: body.y, z: body.z }, canHurt, enemyCbs);
+    if (guarding && !enemiesNear(14)) guardOn(false);
+    const fight = touch && play && (enemiesNear(22) || weaponKit(weaponInHand(heldKey)).ranged);
+    if (fight !== combatTouchOn) {
+      combatTouchOn = fight;
+      hud.setCombatTouch(fight);
+    }
+    skillLight.intensity = now < lightUntil ? 1.8 : 0;
+    if (skillLight.intensity > 0) skillLight.position.set(body.x, body.y + 2, body.z);
   };
 
   const pointerDown = (e: PointerEvent): void => {
@@ -1269,6 +1540,7 @@ ${line(s.help)}` : line(s.text), 4000);
       const friend = nearerFriend(c.clientX, c.clientY);
       if (friend) return tryHit(friend);
       if (tapPick(c.clientX, c.clientY)) return;
+      if (attackAt(c.clientX, c.clientY)) return;
       const shelf = counterAt(c.clientX, c.clientY);
       if (shelf !== null) return openShop(shelf);
       // an empty hand punches: the arm swings, and a block under the crosshair starts breaking where building is on
@@ -1284,7 +1556,7 @@ ${line(s.help)}` : line(s.text), 4000);
       rightAction(e);
       return;
     }
-    if (e.button === 0) buildPress(e, 'break');
+    if (e.button === 0 && !attackAt(e.clientX, e.clientY)) buildPress(e, 'break');
     dragging = true;
     dragMoved = 0;
     lastX = e.clientX;
@@ -1318,6 +1590,7 @@ ${line(s.help)}` : line(s.text), 4000);
     camPitch = clampPitch(camPitch + dy * 0.005 * lookMouse * lookY, camMode === 'first');
   };
   const pointerUp = (e: PointerEvent): void => {
+    if (e.button === 2) guardOn(false);
     if (lockedAtDown && locked() && e.pointerType === 'mouse') {
       dragging = false;
       buildRelease(atCentre(e));
@@ -1352,6 +1625,8 @@ ${line(s.help)}` : line(s.text), 4000);
   const dropKeys = (): void => {
     input.keys.clear();
     input.jump = false;
+    guardOn(false);
+    stopSkillVoice();
   };
   const onHidden = (): void => {
     if (document.visibilityState === 'hidden') dropKeys();
@@ -1422,6 +1697,13 @@ ${line(s.help)}` : line(s.text), 4000);
       }
     }
     const npc = still && !own?.moved ? npcAt(e.clientX, e.clientY) : null;
+    if (still && !own?.moved && !npc && enemies.alive > 0 && attackAt(e.clientX, e.clientY)) {
+      if (own) {
+        hold = null;
+        buildView.showBreak(null, 0);
+      }
+      return;
+    }
     const friend = still && !own?.moved && !npc ? peerAt(e.clientX, e.clientY) : null;
     // (an NPC under the finger wins: a talk is never a hit on a classmate standing behind)
     const water = still && !own?.moved && !npc && !friend && waterAt(e.clientX, e.clientY);
@@ -2174,12 +2456,13 @@ ${line(s.help)}` : line(s.text), 4000);
       intent.dx = fx * f - fz * s;
       intent.dz = fz * f + fx * s;
       intent.run = k.has('ShiftLeft') || k.has('ShiftRight') || (input.stick && Math.hypot(input.stickX, input.stickZ) > 0.92);
-      intent.jump = k.has('Space') || input.jump;
-      if (moveMult < 1) {
+      intent.jump = k.has('Space') || input.jump || performance.now() - jumpPressedAt < JUMP_BUFFER_MS;
+      const mm = performance.now() < dizzyUntil ? Math.min(moveMult, TUNING.combat.dizzySpeedMult) : moveMult;
+      if (mm < 1) {
         // cap the length at 1 first (physics clamps it there): a diagonal (about 1.41) times 0.85 stayed over 1 and the
         // hungry child walked at full speed
         const len = Math.hypot(intent.dx, intent.dz);
-        const k2 = (len > 1 ? 1 / len : 1) * moveMult;
+        const k2 = (len > 1 ? 1 / len : 1) * mm;
         intent.dx *= k2;
         intent.dz *= k2;
       }
@@ -2355,7 +2638,18 @@ ${line(s.help)}` : line(s.text), 4000);
     chunkMats.sync(sky);
     chunks.update(body.x, body.z, viewChunks);
     updateCamera(dt);
+    // R3227: how high the body and the eye rose in the last jump (read by the real-play check; it samples a few times a
+    // second, a jump lasts well under a second, so the peak has to be kept here)
+    if (!body.onGround) {
+      if (jumpTrack.from === null) jumpTrack.from = { body: body.y + body.stepOffset, cam: camera.position.y, bodyMax: 0, camMax: 0 };
+      jumpTrack.from.bodyMax = Math.max(jumpTrack.from.bodyMax, body.y + body.stepOffset - jumpTrack.from.body);
+      jumpTrack.from.camMax = Math.max(jumpTrack.from.camMax, camera.position.y - jumpTrack.from.cam);
+    } else if (jumpTrack.from) {
+      jumpTrack.last = { body: Math.round(jumpTrack.from.bodyMax * 100) / 100, cam: Math.round(jumpTrack.from.camMax * 100) / 100, n: (jumpTrack.last?.n ?? 0) + 1 };
+      jumpTrack.from = null;
+    }
     updateBuild(dt, now);
+    combatTick(dt, now);
 
     // HUD projections.
     const nowMs = now;
@@ -2558,6 +2852,7 @@ ${line(s.help)}` : line(s.text), 4000);
       if (heldItem && heldKey && !hotbar.includes(heldKey)) setHeld(null);
     },
     setOwnedTools(keys) {
+      ownedNow = [...keys];
       ownedTier = mineTierOf(keys);
     },
     takeItem(itemKey) {
@@ -2680,6 +2975,8 @@ ${line(s.help)}` : line(s.text), 4000);
     },
     dispose() {
       disposed = true;
+      enemies.clear();
+      stopSkillVoice();
       peers.clear();
       hands.dispose();
       if (teacherPlate) disposePlate(teacherPlate);
@@ -2775,6 +3072,10 @@ ${line(s.help)}` : line(s.text), 4000);
     setLessonBadge: (on) => {
       hud.setLessonBadge(on);
       lessonMode = on;
+      if (on) {
+        enemies.clear();
+        guardOn(false);
+      }
       if (on && nearNpc && !npcTalkable(nearNpc.def, true)) nearNpc = null;
     },
     setCoins: (total) => hud.setCoins(total),
@@ -2846,6 +3147,47 @@ ${line(s.help)}` : line(s.text), 4000);
       canRun = run;
     },
     notice: (text) => hud.notice(text),
+    // R3227 combat (docs/03 D9): the gauges take the health, the frame asks the server for coins and the fee
+    setWorn: (sockets) => {
+      for (const k of Object.keys(wornNow)) delete wornNow[k];
+      Object.assign(wornNow, sockets);
+    },
+    onDamage: (cb) => {
+      damageListeners.add(cb);
+      return () => damageListeners.delete(cb);
+    },
+    onEnemyDown: (cb) => {
+      downListeners.add(cb);
+      return () => downListeners.delete(cb);
+    },
+    onHeal: (cb) => {
+      healListeners.add(cb);
+      return () => healListeners.delete(cb);
+    },
+    dizzy: (sec) => {
+      dizzyUntil = performance.now() + sec * 1000;
+    },
+    castSkill,
+    attackNow: () => {
+      attackAt(viewW / 2, viewH / 2);
+    },
+    debugCombat: !shotsMode
+      ? undefined
+      : {
+          spawn: (kind, dx = 0, dz = 4) => {
+            const d = TUNING.combat.enemies[kind];
+            if (!d) return false;
+            const x = body.x + Math.sin(camYaw) * dz + Math.cos(camYaw) * dx;
+            const z = body.z + Math.cos(camYaw) * dz - Math.sin(camYaw) * dx;
+            return !!enemies.add({ kind, x, y: d.flies ? body.y + 1 : floorFrom(blockAt, x, z, Math.ceil(body.y) + 3, Math.floor(body.y) - 6), z, id: `dbg${combatCounts.spawned++}` }, '');
+          },
+          clear: () => enemies.clear(),
+          enemies: () => [...enemies.enemies.values()].map((e) => ({ id: e.id, kind: e.kind, hp: e.hp, x: e.x, y: e.y, z: e.z })),
+          hour: (h) => {
+            sky.hour = h;
+            sky.apply();
+          }
+        },
     setKeyHints: (k) => {
       keyHints = { ...k };
       hud.setKeyHints(keyHints);
@@ -3083,6 +3425,7 @@ ${line(s.help)}` : line(s.text), 4000);
           return { mode: camMode, pos: { x: r(camPos.x), y: r(camPos.y), z: r(camPos.z) }, dir: { x: r(dx / l), y: r(dy / l), z: r(dz / l) }, errDeg: r(viewErr), errMaxDeg: r(viewErrMax) };
         })(),
         dialogShot: dialogShotStats(),
+        combat: { alive: enemies.alive, kinds: [...enemies.enemies.values()].map((e) => e.kind), ...combatCounts, weapon: weaponInHand(heldKey), guarding, dizzy: performance.now() < dizzyUntil, arrows: ammoLeft('arrow'), pebbles: ammoLeft('pebble') },
         interact: {
           near: nearNpc?.def.id ?? null,
           goal: goalNpcId,
@@ -3134,7 +3477,8 @@ ${line(s.help)}` : line(s.text), 4000);
           autoClimbs: counts.autoClimbs,
           autoJump,
           bodyY: Math.round((body.y + body.stepOffset) * 100) / 100,
-          camY: Math.round(camera.position.y * 100) / 100
+          camY: Math.round(camera.position.y * 100) / 100,
+          lastJump: jumpTrack.last
         },
         startup: { ...startup },
         build: {

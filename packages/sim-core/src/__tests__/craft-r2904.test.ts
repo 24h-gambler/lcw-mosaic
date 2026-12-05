@@ -3,7 +3,7 @@ import { applyCraft, craftCheck, craftRecipe, CRAFT_RECIPES, stockCount, takeFro
 import { blockRef, parseRef, type PlotInventory } from '../plot.js';
 import { BK } from '../town.js';
 
-const TOOL_KEYS = new Set(['pickaxe', 'iron_pickaxe', 'drill', 'axe', 'shovel', 'sword']);
+const TOOL_KEYS = new Set(['pickaxe', 'iron_pickaxe', 'drill', 'axe', 'shovel', 'sword', 'wood_sword', 'iron_sword', 'diamond_sword', 'bow']);
 
 function inv(chest: Record<string, number>, slots: PlotInventory['slots'] = [null, null, null, null, null]): PlotInventory {
   return { slots, chest: { ...chest } };

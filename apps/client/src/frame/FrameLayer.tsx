@@ -18,6 +18,7 @@ import { getAudioRuntime } from '../audio/runtime.js';
 import { frameSettings, graphicsOf, lookSettingsOf, motionReduced, onFrameSettings, sameGraphics, startFrameSettings, type GraphicsSettings } from './settings.js';
 import { startSettingsSync } from './settings-sync.js';
 import { useGauges } from './useGauges.js';
+import { useCombat } from './useCombat.js';
 import { keyLabel } from './menu/SettingsPanel.js';
 import type { KeyHintLabels } from '../world/strings.js';
 import { OPEN_SHOP_EVENT, OPEN_TRADE_EVENT } from './shop-api.js';
@@ -135,6 +136,13 @@ export function ownedKeys(v: ItemsView): string[] {
   return v.items.filter((t) => ['bag', 'hotbar', 'socket', 'equipped', 'chest'].includes(t.location)).map((t) => t.item_key);
 }
 
+/** What the child wears by socket (R3227: the armour of the head, body and feet counts in every hit). */
+export function wornKeys(v: ItemsView): Record<string, string | null> {
+  const out: Record<string, string | null> = {};
+  for (const t of v.items) if (t.location === 'socket' && t.socket) out[t.socket] = t.item_key;
+  return out;
+}
+
 export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = false, teacher = false, cardOpen = false }: FrameLayerProps): React.ReactElement | null {
   const [online, setOnline] = useState(true);
   const [menu, setMenu] = useState<MenuTab | null>(null);
@@ -211,6 +219,7 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
       if (typeof v.coins_total === 'number' && !(lessonOn && auth.kind === 'child')) world?.setCoins?.(v.coins_total);
       world?.setBag?.(bagKeys(v));
       world?.setOwnedTools?.(ownedKeys(v));
+      world?.setWorn?.(wornKeys(v));
     },
     [world, lessonOn, auth.kind]
   );
@@ -346,7 +355,9 @@ export function FrameLayer({ world, identity, lessonOn = false, dialogOpen = fal
   }, [blocked]);
 
   // G01 gauges: the clock stops for a lesson, a dialog and the menu; eating or drinking is a use on the server
-  useGauges(teacher ? null : world, lessonOn || blocked || menu !== null, useOnce);
+  // R3227 combat: the server pays the drops and takes the hospital fee (useCombat); the gauges take the damage
+  const combat = useCombat(teacher ? null : world, auth);
+  useGauges(teacher ? null : world, lessonOn || blocked || menu !== null, useOnce, combat.defeat);
 
   ensureMenuStyle();
   if (!world) return null;

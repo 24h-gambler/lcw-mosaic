@@ -176,6 +176,15 @@ export const sellOre = async (auth: FrameAuth, ore: string, n: number, said: Sai
 };
 
 /**
+ * R3227 combat (docs/03 D9, edge combat.ts): an enemy of this kind fell — the server pays the table's drop (day and
+ * per-minute caps, a resend of the same request pays once) — and the hospital takes 5% of the coins (at most 100).
+ */
+export const combatKill = (auth: FrameAuth, enemy: string, requestId: string, f?: Fetch) =>
+  call<{ ok: true; enemy: string; paid: number; drop: string | null; capped?: boolean; coins_total: number }>(auth, '/v1/combat/kill', { enemy, request_id: requestId }, f);
+export const combatKnockout = (auth: FrameAuth, requestId: string, f?: Fetch) =>
+  call<{ ok: true; fee: number; coins_total: number }>(auth, '/v1/combat/knockout', { request_id: requestId }, f);
+
+/**
  * "Say it in English" from the shop window: the App opens the shopkeeper's dialog with this thing's order lines (the
  * server's star price, up to 50% off). The world lane may send the same event from a shop counter.
  */

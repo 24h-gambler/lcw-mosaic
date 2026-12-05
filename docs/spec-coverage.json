@@ -232,7 +232,7 @@
       "owner": "world",
       "tests": [],
       "evidence": [],
-      "note": "아레나 대기실 없음(전투 자체 없음)"
+      "note": "아레나 대기실 없음(R3227: 사냥·PvE 전투는 생겼지만 아레나 규칙·대기실·트로피는 없음)"
     },
     "G14": {
       "kind": "screen",
@@ -1937,13 +1937,18 @@
     "F10.3.B2": {
       "kind": "flow",
       "title": "전투: 사냥, 던전, 음성 스킬, 아레나",
-      "status": "missing",
+      "status": "partial",
       "owner": "world",
-      "tests": [],
-      "evidence": [
-        "packages/sim-core/src/domains.ts:1"
+      "tests": [
+        "apps/client/src/__tests__/combat-world-r3227.test.ts::the three grades of the docs/03 D9 examples",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::power 1 / 1.5 / 2.5, wand x1.5 on top, a sentence adds its side effect",
+        "apps/client/src/__tests__/combat-world-r3227.test.ts::the verbs the world acts on are the 12 of the matcher"
       ],
-      "note": "사냥·던전·음성 스킬·아레나가 3D 월드에 없음(sim-core 표만)"
+      "evidence": [
+        "packages/sim-core/src/combat.ts:1",
+        "apps/client/src/world/engine.ts:1"
+      ],
+      "note": "R3227: 사냥(적 8종 스폰)·음성 스킬(V, 12동사·3등급·8초)이 월드에 있음. 아직 없음: 던전, 아레나(G13), 마이크 인식의 실기기 확인"
     },
     "F10.3.B3": {
       "kind": "flow",
@@ -4449,13 +4454,14 @@
       "status": "partial",
       "owner": "world",
       "tests": [
-        "packages/sim-core/src/__tests__/sim-core.test.ts::WP-507, WP-607, WP-608: checks combat table, 400-block room flood-fill, and vertical bands"
+        "packages/sim-core/src/__tests__/sim-core.test.ts::WP-507, WP-607, WP-608: checks combat table, 400-block room flood-fill, and vertical bands",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::lives where the table says"
       ],
       "evidence": [
-        "packages/sim-core/src/domains.ts:331",
-        "packages/sim-core/src/domains.ts:346"
+        "packages/sim-core/src/combat.ts:1",
+        "packages/content/src/shop-catalog.ts:1"
       ],
-      "note": "피해 계산·수직 밴드 함수뿐, 몬스터·던전·아레나·음성 스킬 화면 없음"
+      "note": "R3227: 몬스터 사냥·밴드별 적·무기 주문(상점·제작소)·음성 스킬이 있음. 아직 없음: 던전·아레나·수리"
     },
     "C01.6.경영자": {
       "kind": "promise",
@@ -5910,12 +5916,23 @@
       "status": "partial",
       "owner": "world",
       "tests": [
-        "packages/sim-core/src/__tests__/sim-core.test.ts::WP-507, WP-607, WP-608: checks combat table, 400-block room flood-fill, and vertical bands"
+        "packages/sim-core/src/__tests__/sim-core.test.ts::WP-507, WP-607, WP-608: checks combat table, 400-block room flood-fill, and vertical bands",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::has the 8 enemies with the table numbers",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::lives where the table says",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::hits as the docs/03 D9 table says",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::armour takes its sum off, never under 1; the guard halves first",
+        "packages/sim-core/src/__tests__/combat-r3227.test.ts::the hospital takes 5% of the coins, at most 100",
+        "apps/client/src/__tests__/combat-world-r3227.test.ts::a slime walks to the child, swings at the table damage, and swings again after its cooldown",
+        "apps/edge/src/__tests__/combat-r3227.test.ts::a kill pays the drop once per request id; a resend and a changed enemy do not pay twice",
+        "apps/edge/src/__tests__/combat-r3227.test.ts::the hospital takes 5% of the coins (at most 100) once per request id and nothing else"
       ],
       "evidence": [
-        "packages/sim-core/src/domains.ts:331"
+        "packages/sim-core/src/combat.ts:1",
+        "apps/client/src/world/combat.ts:1",
+        "apps/client/src/world/engine.ts:1",
+        "apps/edge/src/combat.ts:1"
       ],
-      "note": "피해 계산 D9 표는 sim-core 함수뿐. 무기·적 8종·쓰러짐·방어구가 월드에 없음"
+      "note": "R3227: 무기 6종(맨손·검 3·활·새총·지팡이)·방어구 9종이 상점·제작소에 있고, 적 8종이 표 수치대로 월드에서 걷고 때리고 쓰러지며(별·연기), 쓰러짐은 광장 병원+어지럼 30초+치료비 5%(상한 100, 서버 장부). 로컬 실화면(헤드리스)에서 휘두르기·피해·방어구 확인. 아직 없음: 하늘섬·정거장·블랙홀 땅(그 세 적은 쌓아 올라간 빈 칸에서만 나옴)·네더 아래 빈 공간, 운영 배포 뒤 야간 감사 확인"
     },
     "WP-508": {
       "kind": "wp",

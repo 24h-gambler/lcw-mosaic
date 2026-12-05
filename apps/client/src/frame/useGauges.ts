@@ -24,7 +24,7 @@ import {
   type GaugeState
 } from './gauges.js';
 
-export type GaugeNotice = 'lowHunger' | 'lowThirst' | 'lowHealth' | 'lowWarmth' | 'rested' | 'ouch' | 'ate' | 'drank' | 'warmedUp' | 'restLater' | 'knockedOut' | 'drankWater';
+export type GaugeNotice = 'lowHunger' | 'lowThirst' | 'lowHealth' | 'lowWarmth' | 'rested' | 'ouch' | 'ate' | 'drank' | 'warmedUp' | 'restLater' | 'knockedOut' | 'defeated' | 'drankWater';
 
 /** A one-off line over the bar: English, and the Korean help on a line of its own (a dot join was cut on a phone). */
 export function noticeLine(key: GaugeNotice): string {
@@ -41,11 +41,13 @@ function storage(): Storage | null {
   }
 }
 
-export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (itemKey: string) => void): void {
+export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (itemKey: string) => void, onDefeat?: () => void): void {
   const frozenRef = useRef(frozen);
   frozenRef.current = frozen;
   const useRef_ = useRef(onUse);
   useRef_.current = onUse;
+  const defeatRef = useRef(onDefeat);
+  defeatRef.current = onDefeat;
 
   useEffect(() => {
     if (!world?.setGauges) return;
@@ -84,13 +86,18 @@ export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (it
       was.w = fx.lowWarmth;
     };
     /** health ran out: a rest at the square, never death (docs/03 D1); knocked out in play fighting: the same, shielded */
-    const rest = (why: 'rested' | 'knockedOut' = 'rested'): void => {
+    const rest = (why: 'rested' | 'knockedOut' | 'defeated' = 'rested'): void => {
       if (resting || g.health > 0) return;
       resting = true;
       g = restAtSquare(g);
       saveGauges(store, g, used, Date.now());
       show();
       if (why === 'knockedOut') world.shieldHits?.(TUNING.gauges.pvpRestShieldMs);
+      // R3227 (docs/03 D9 쓰러짐): an enemy won: the hospital's fee and 30 s of dizziness, nothing else is lost
+      if (why === 'defeated') {
+        world.shieldHits?.(TUNING.gauges.pvpRestShieldMs);
+        defeatRef.current?.();
+      }
       world.notice?.(noticeLine(why));
       void Promise.resolve(world.goToScene('plaza')).finally(() => {
         resting = false;
@@ -134,6 +141,18 @@ export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (it
       show();
       if (g.health <= 0) rest('knockedOut');
     });
+    // R3227: an enemy hurt the child (hp is already armour- and guard-reduced by the world); a heal skill gives it back
+    const offDamage = world.onDamage?.((pct) => {
+      if (resting || frozenRef.current) return;
+      g = { ...g, health: Math.max(0, g.health - pct) };
+      show();
+      if (g.health <= 0) rest('defeated');
+    });
+    const offHeal = world.onHeal?.((pct) => {
+      if (resting) return;
+      g = { ...g, health: Math.min(100, g.health + pct) };
+      show();
+    });
     let sipToldAt = -1e9;
     const offSip = world.onDrinkWater?.(() => {
       if (resting || frozenRef.current) return;
@@ -174,6 +193,8 @@ export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (it
       off?.();
       offFall?.();
       offHit?.();
+      offDamage?.();
+      offHeal?.();
       offSip?.();
       save();
       world.setMove?.(1, true);

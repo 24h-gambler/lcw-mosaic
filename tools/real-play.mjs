@@ -14,6 +14,10 @@
 //   repeated first lines when the same NPC is visited again (dialog lane, R2625)
 //   the hill: down the half-step ramp and back up by keys / stick only, no jump (LCW_REAL_PLAY_HILL=0 skips it)
 //   in a lesson: the lesson NPC reopens the folded window by click and E; a passer-by opens a free talk of its own (Dan 11-19)
+//   look / click on a PC under pointer lock (R3227): the world locks the mouse on the first click or walk key, then
+//     the look comes from movementX and a click acts at the crosshair, not where the bot clicked. CDP mouse events carry
+//     no movementX under a lock, so a drag that did not turn the view is topped up with the same movementX through
+//     pointermove events (counted in look.synthetic) and a click is made on the crosshair after centring the NPC.
 //   failed requests by path; cached-only voice 404s (/v1/tts?…&c=1, by design under automation) counted apart
 // The nightly audit (tools/nightly-audit.mjs) runs it on production and judges it with tools/real-play-judge.mjs.
 //
@@ -199,7 +203,19 @@ async function passStart() {
   return clicked;
 }
 
-/** Turn the view (mouse drag on PC, a look drag on the right half on touch) by about `px` screen pixels. */
+/** The view's yaw now (getStats().player.yaw), or null on a page from before. */
+const yawNow = async () => {
+  const y = (await stats())?.player?.yaw;
+  return typeof y === 'number' ? y : null;
+};
+const lockedNow = async () => !!(await stats())?.interact?.pointerLocked;
+
+/**
+ * Turn the view by about `px` screen pixels (the pixel size of the mode: 0.006 rad a dragged pixel, 0.0028 a pixel of
+ * movementX under the pointer lock, 0.008 on touch). PC: a mouse drag; when the pointer is locked and the drag did not
+ * turn the view as far as asked (headless CDP sends no movementX under a lock), the rest goes in as pointermove events
+ * with movementX, the way a locked mouse reports them.
+ */
 async function turn(px) {
   if (touch) {
     const cdp = await ctx.newCDPSession(page);
@@ -214,18 +230,43 @@ async function turn(px) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach();
   } else {
+    const locked0 = await lockedNow();
+    const yaw0 = await yawNow();
     const y = H * 0.35;
     const x0 = W / 2;
     await page.mouse.move(x0, y);
     await page.mouse.down();
     await page.mouse.move(x0 + px, y, { steps: 10 });
     await page.mouse.up();
+    await wait(250);
+    const locked = locked0 || (await lockedNow());
+    if (locked && yaw0 !== null) {
+      // the caller sized px for the mode the pointer was in when it asked (the first press of a drag may take the lock)
+      const want = -px * (locked0 ? RAD_LOCKED : RAD_PER_PX);
+      const got = wrapA((await yawNow()) - yaw0);
+      const rest = want - got;
+      if (Math.abs(rest) > 0.01) {
+        const mx = -rest / RAD_LOCKED;
+        const n = 6;
+        await page.evaluate(
+          ([total, parts]) => {
+            for (let i = 0; i < parts; i++) window.dispatchEvent(new PointerEvent('pointermove', { pointerType: 'mouse', movementX: total / parts, movementY: 0, clientX: 0, clientY: 0, bubbles: true }));
+          },
+          [mx, n]
+        );
+        look.synthetic++;
+      }
+    }
   }
   await wait(250);
 }
 
+const radPer = async () => (touch ? RAD_PER_PX : (await lockedNow()) ? RAD_LOCKED : RAD_PER_PX);
+const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // the world turns the view by 0.006 rad per mouse pixel and 0.008 per touch pixel (engine.ts), the camera is 70° tall
 const RAD_PER_PX = touch ? 0.008 : 0.006;
+// under the pointer lock the view turns by movementX at this rate (engine.ts pointerMove, lookMouse 1)
+const RAD_LOCKED = 0.0028;
 const FOCAL = H / 2 / Math.tan((70 * Math.PI) / 360);
 
 /** Face the NPC: turn until its body is near the middle of the screen. */
@@ -234,7 +275,7 @@ let faceMiss = null;
 // (a product fault) from "drawn, the bot did not get it on screen" (not checked)
 const faceMisses = [];
 // every measured drag of every face(): how many turned the view (shows the yaw measure works on a night with no miss)
-const look = { drags: 0, turned: 0 };
+const look = { drags: 0, turned: 0, synthetic: 0 };
 async function face(id) {
   progress('face');
   // did any drag turn the view? (getStats().player.yaw; null on a page from before) - a look input that does nothing
@@ -255,7 +296,9 @@ async function face(id) {
     }
     yaw0 = null;
     const n = s?.npcView?.find((v) => v.id === id);
-    if (n && n.vis && n.sx > 0 && n.sx < W && Math.abs(n.sx - W / 2) < W * 0.1) return n;
+    // under a lock a click acts at the crosshair: the NPC has to be on it (a body is ~0.6 m wide), not just near the middle
+    const locked = !touch && !!s?.interact?.pointerLocked;
+    if (n && n.vis && n.sx > 0 && n.sx < W && Math.abs(n.sx - W / 2) < (locked ? Math.min(W * 0.1, 36) : W * 0.1)) return n;
     // pressed against the NPC (1 m): its feet and head both leave the screen, so no turn finds it; step back first
     // (local run 11-19: errand_neighbor at 1 m, three face misses in the lesson)
     if (n && !n.vis && n.dist < 1.4) {
@@ -263,9 +306,10 @@ async function face(id) {
       continue;
     }
     // not on screen: about 50° to the right; on screen: the angle to it (dragging right turns the view right)
-    const px = !n || !n.vis || n.sx < 0 || n.sx > W ? 0.9 / RAD_PER_PX : Math.atan((n.sx - W / 2) / FOCAL) / RAD_PER_PX;
+    const rpp = locked ? RAD_LOCKED : RAD_PER_PX;
+    const px = !n || !n.vis || n.sx < 0 || n.sx > W ? 0.9 / rpp : Math.atan((n.sx - W / 2) / FOCAL) / rpp;
     // only drags big enough to see (over ~3 degrees) are checked for turning the view
-    if (Math.abs(px * RAD_PER_PX) > 0.05 && typeof yaw === 'number') yaw0 = yaw;
+    if (Math.abs(px * rpp) > 0.05 && typeof yaw === 'number') yaw0 = yaw;
     await turn(px);
   }
   const s = await stats();
@@ -336,6 +380,15 @@ const rightNpc = async (id) => {
   return nameOf[id] ? nameOf[id].test(head) : head.length > 0;
 };
 
+/**
+ * A mouse click on the NPC at (x, y). Under the pointer lock the world acts at the crosshair whatever the click's
+ * position, so the click goes to the middle of the screen (the NPC was centred first); free pointer: where the NPC is.
+ */
+async function clickAt(x, y) {
+  if (await lockedNow()) await page.mouse.click(W / 2, H / 2);
+  else await page.mouse.click(x, y);
+}
+
 let lastClick = null;
 /** One talk opened by a click/tap on the NPC's body. */
 async function tryClick(id) {
@@ -347,7 +400,7 @@ async function tryClick(id) {
   const v = s?.npcView?.find((x) => x.id === id) ?? n;
   lastClick = { at: [v.sx, v.sy], dist: v.dist, top: await page.evaluate(([x, y]) => (document.elementFromPoint(x, y)?.className ?? '').toString().slice(0, 50), [v.sx, v.sy]) };
   if (touch) await page.touchscreen.tap(v.sx, v.sy);
-  else await page.mouse.click(v.sx, v.sy);
+  else await clickAt(v.sx, v.sy);
   await page.waitForSelector('.lcw-dlg', { timeout: 1500 }).catch(() => {});
   const ok = (await dlgOpen()) && (await rightNpc(id));
   if (ok) counts.clickOk++;
@@ -405,10 +458,15 @@ async function answer(stars) {
   return { said: pick.text, res };
 }
 
-/** The jump check: three pressed jumps in place; the camera rises with the body (R325). */
+/**
+ * The jump check: three pressed jumps in place; the camera rises with the body (R325). The rise is the engine's own peak
+ * (getStats().motion.lastJump): the bot reads stats a few times a second on a software renderer and a jump lasts well
+ * under a second, so sampling it from here missed the top (11-26..12-05: 0 - 0.59 m on touch with a body that rose 1.1).
+ * The press is a real tap/key press; the engine keeps a press for 160 ms so a tap shorter than one slow frame still jumps.
+ */
 async function jumpCheck() {
   for (let i = 0; i < 3; i++) {
-    const samples = [];
+    const before = (await stats())?.motion?.lastJump ?? null;
     if (touch) {
       const b = await page.$('.lw-btn.jump');
       if (b) {
@@ -424,14 +482,14 @@ async function jumpCheck() {
       await wait(90);
       await page.keyboard.up('Space');
     }
-    for (let k = 0; k < 18; k++) {
-      const s = await stats();
-      if (s?.motion) samples.push([s.motion.bodyY, s.motion.camY]);
-      await wait(40);
+    // until the body has landed and the engine wrote the peak of a new jump (n counts them), at most 4 s
+    let last = null;
+    for (let k = 0; k < 40 && !last; k++) {
+      await wait(100);
+      const lj = (await stats())?.motion?.lastJump ?? null;
+      if (lj && lj.n !== (before?.n ?? 0)) last = lj;
     }
-    const by = samples.map((x) => x[0]);
-    const cy = samples.map((x) => x[1]);
-    jumpView.push({ bodyRise: Math.round((Math.max(...by) - Math.min(...by)) * 100) / 100, camRise: Math.round((Math.max(...cy) - Math.min(...cy)) * 100) / 100 });
+    jumpView.push({ bodyRise: last?.body ?? 0, camRise: last?.cam ?? 0 });
     await wait(400);
   }
 }
@@ -570,7 +628,7 @@ async function walkTo(lineX, endZ, done) {
       while (err < -Math.PI) err += 2 * Math.PI;
       trace.push([+b.x.toFixed(1), +b.y.toFixed(1), +b.z.toFixed(1), +err.toFixed(2)]);
       // the view turns by -dx * k (engine onLook): a positive yaw error is a drag to the left; big turns in two goes
-      if (Math.abs(err) > 0.08) await turn(-Math.max(-1.6, Math.min(1.6, err)) / RAD_PER_PX);
+      if (Math.abs(err) > 0.08) await turn(-Math.max(-1.6, Math.min(1.6, err)) / (await radPer()));
       // a big turn (turning round at the bottom) is only turned, then measured again: walking on would carry the bot
       // sideways off the line (11-18: 7 m west of the ramp)
       if (Math.abs(err) > 1.2) continue;
@@ -580,7 +638,7 @@ async function walkTo(lineX, endZ, done) {
       trace.push(['stuck', +b.x.toFixed(1), +b.y.toFixed(1), +b.z.toFixed(1)]);
       if (++stuck > 8) break;
       await back(400);
-      await turn(0.7 / RAD_PER_PX);
+      await turn(0.7 / (await radPer()));
       continue;
     }
     // shorter steps while off the line, so a correction lands before the bot leaves the ramp
@@ -690,7 +748,7 @@ if (process.env.LCW_OPERATOR_TOKEN && dev.kid && process.env.LCW_REAL_PLAY_LESSO
       const t0 = s0?.interact?.passerTaps ?? 0;
       if (pv) {
         if (touch) await page.touchscreen.tap(pv.sx, pv.sy);
-        else await page.mouse.click(pv.sx, pv.sy);
+        else await clickAt(pv.sx, pv.sy);
       }
       await wait(1500);
       if (!touch) await page.keyboard.press('KeyE');

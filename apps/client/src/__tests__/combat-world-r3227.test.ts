@@ -1,0 +1,213 @@
+/**
+ * R3227 the enemies of docs/03 D9 on the screen side (world/combat.ts): they walk to the child, swing when close and
+ * ready, stop when frozen, lose it when it hides, fall to damage, are hit by a ray and by a shot, and go when far.
+ * The numbers are TUNING.combat (sim-core); the rules (damage, armour, spawn) are tested in sim-core.
+ */
+import { describe, expect, it } from 'vitest';
+import * as THREE from 'three';
+import { TUNING, enemyKindsAt, naturalBiome, naturalBlock, naturalHeight, planSpawns } from '@lcw/sim-core';
+import { recognizeVoiceSkill } from '@lcw/converse';
+import { VOICE_SKILL_DATA } from '@lcw/content';
+import { EnemyField, floorFrom, probeColumn, inTownMap, type EnemyHooks } from '../world/combat.js';
+
+function field(over: Partial<EnemyHooks> = {}) {
+  const hurts: Array<{ kind: string; hp: number }> = [];
+  const bursts: number[] = [];
+  const sounds: string[] = [];
+  const hooks: EnemyHooks = {
+    hurt: (e, hp) => hurts.push({ kind: e.kind, hp }),
+    floorAt: () => 0,
+    solidAt: (_x, y) => y < 0,
+    burst: (_x, _y, _z, c) => bursts.push(c),
+    sound: (n) => sounds.push(n),
+    ...over
+  };
+  return { f: new EnemyField(hooks), hurts, bursts, sounds };
+}
+const child = { x: 0, y: 0, z: 0 };
+const noop = { shotHit: () => undefined, burnFell: () => undefined };
+const run = (f: EnemyField, sec: number, canHurt = true, cbs = noop) => {
+  for (let t = 0; t < sec; t += 0.05) f.update(0.05, child, canHurt, cbs);
+};
+
+describe('R3227 enemies on the screen', () => {
+  it('a slime walks to the child, swings at the table damage, and swings again after its cooldown', () => {
+    const { f, hurts } = field();
+    f.add({ kind: 'slime', x: 6, y: 0, z: 0, id: 'a' }, '');
+    run(f, 6);
+    expect(hurts.length).toBeGreaterThanOrEqual(2);
+    expect(hurts[0]).toEqual({ kind: 'slime', hp: TUNING.combat.enemies.slime!.damage });
+    const e = [...f.enemies.values()][0]!;
+    expect(Math.hypot(e.x, e.z)).toBeLessThan(2);
+    // 6 s at a 1.2 s swing: no more than 5 swings
+    expect(hurts.length).toBeLessThanOrEqual(5);
+  });
+
+  it('nothing hurts while the child cannot be hurt (a lesson, a dialog, the shield)', () => {
+    const { f, hurts } = field();
+    f.add({ kind: 'slime', x: 1, y: 0, z: 0, id: 'a' }, '');
+    run(f, 4, false);
+    expect(hurts).toEqual([]);
+  });
+
+  it('a frozen enemy stands and does not swing; a hidden child is not found', () => {
+    const a = field();
+    const e = a.f.add({ kind: 'slime', x: 5, y: 0, z: 0, id: 'a' }, '')!;
+    e.frozen = 3;
+    run(a.f, 2);
+    expect(e.x).toBeCloseTo(5, 1);
+    expect(a.hurts).toEqual([]);
+    const b = field();
+    const h = b.f.add({ kind: 'slime', x: 5, y: 0, z: 0, id: 'a' }, '')!;
+    b.f.hiddenUntil = performance.now() / 1000 + 10;
+    run(b.f, 2);
+    expect(h.x).toBeCloseTo(5, 1);
+    expect(b.hurts).toEqual([]);
+  });
+
+  it('a slowed enemy covers less ground than a free one', () => {
+    const a = field();
+    const free = a.f.add({ kind: 'slime', x: 10, y: 0, z: 0, id: 'a' }, '')!;
+    const slow = a.f.add({ kind: 'slime', x: 10, y: 0, z: 5, id: 'b' }, '')!;
+    slow.slowed = 5;
+    run(a.f, 1.5);
+    expect(10 - free.x).toBeGreaterThan(10 - slow.x + 0.5);
+  });
+
+  it('an enemy outside its aggro range stays; one in range comes', () => {
+    const { f } = field();
+    const far = f.add({ kind: 'slime', x: TUNING.combat.enemies.slime!.aggroM + 6, y: 0, z: 0, id: 'a' }, '')!;
+    const x0 = far.x;
+    run(f, 1);
+    expect(far.x).toBe(x0);
+  });
+
+  it('damage lowers hp, shows stars and smoke, kills at zero; the bar follows', () => {
+    const { f, bursts, sounds } = field();
+    const e = f.add({ kind: 'bat', x: 3, y: 0, z: 0, id: 'a' }, '')!;
+    expect(f.damage(e, 3)).toBe(false);
+    expect(e.hp).toBe(TUNING.combat.enemies.bat!.hp - 3);
+    expect(bursts.length).toBe(2); // stars + smoke, no blood colour
+    expect(bursts).not.toContain(0xff0000);
+    expect(f.damage(e, 3)).toBe(true);
+    f.poof(e);
+    f.remove(e);
+    expect(f.alive).toBe(0);
+    expect(sounds).toContain('down');
+  });
+
+  it('a ray through an enemy picks it, the nearest first; a ray past it does not', () => {
+    const { f } = field();
+    const near = f.add({ kind: 'slime', x: 0, y: 0, z: 3, id: 'a' }, '')!;
+    f.add({ kind: 'slime', x: 0, y: 0, z: 8, id: 'b' }, '');
+    const hit = f.pick(new THREE.Ray(new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, 0, 1)), 20);
+    expect(hit?.enemy).toBe(near);
+    expect(f.pick(new THREE.Ray(new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(1, 0, 0)), 20)).toBeNull();
+    expect(f.pick(new THREE.Ray(new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(0, 0, -1)), 20)).toBeNull();
+  });
+
+  it('an arrow flies and hits the enemy in its way once; a wall stops it', () => {
+    const { f } = field({ solidAt: (x) => x === 7 });
+    const e = f.add({ kind: 'slime', x: 0, y: 0, z: 6, id: 'a' }, '')!;
+    const hits: number[] = [];
+    f.shoot(new THREE.Vector3(0, 0.6, 0), new THREE.Vector3(0, 0, 1), 4, 'arrow');
+    for (let t = 0; t < 1; t += 0.02) f.update(0.02, { x: 50, y: 0, z: 50 }, false, { shotHit: (_e, d) => hits.push(d), burnFell: () => undefined });
+    expect(hits).toEqual([4]);
+    expect(f.shots.length).toBe(0);
+    void e;
+    f.shoot(new THREE.Vector3(7.5, 0.6, -3), new THREE.Vector3(0, 0, 1), 4, 'pebble');
+    f.update(0.2, { x: 50, y: 0, z: 50 }, false, noop);
+    expect(f.shots.length).toBe(0);
+  });
+
+  it('burning hurts once in a while and can finish an enemy', () => {
+    const { f } = field();
+    const e = f.add({ kind: 'bat', x: 30, y: 3, z: 30, id: 'a' }, '')!;
+    e.hp = 1;
+    e.burning = 3;
+    let fell = 0;
+    for (let t = 0; t < 1; t += 0.05) f.update(0.05, child, false, { shotHit: () => undefined, burnFell: (x) => (fell++, f.remove(x)) });
+    expect(fell).toBe(1);
+  });
+
+  it('enemies far from the child go away', () => {
+    const { f } = field();
+    f.add({ kind: 'slime', x: TUNING.combat.spawn.despawnM + 5, y: 0, z: 0, id: 'a' }, '');
+    f.add({ kind: 'slime', x: 10, y: 0, z: 0, id: 'b' }, '');
+    f.despawnFar(0, 0);
+    expect(f.alive).toBe(1);
+  });
+
+  it('flyers keep to the air: a bat does not drop to the floor', () => {
+    const { f } = field();
+    const e = f.add({ kind: 'bat', x: 8, y: 5, z: 0, id: 'a' }, '')!;
+    run(f, 1);
+    expect(e.y).toBeGreaterThan(0.5);
+  });
+
+  it('floorFrom finds the top of the first block under the start', () => {
+    const solid = (x: number, y: number) => (y <= 2 && x >= 0 ? 1 : 0);
+    // block id 1 is a solid cube in blocks.ts collideHeight
+    expect(floorFrom((x, y) => solid(x, y), 3, 3, 9, -5)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('R3227 voice skills use the one matcher of the app (converse recognizeVoiceSkill)', () => {
+  it('the three grades of the docs/03 D9 examples', () => {
+    expect(recognizeVoiceSkill('Freeze!')).toMatchObject({ matched: true, verb: 'freeze', grade: 'word' });
+    expect(recognizeVoiceSkill('Freeze the big slime!')).toMatchObject({ verb: 'freeze', grade: 'phrase' });
+    expect(recognizeVoiceSkill('Freeze the big slime so that I can escape!')).toMatchObject({ verb: 'freeze', grade: 'sentence' });
+    expect(recognizeVoiceSkill('hello there').matched).toBe(false);
+  });
+  it('the verbs the world acts on are the 12 of the matcher', () => {
+    expect([...TUNING.combat.voiceSkillVerbs].sort()).toEqual([...VOICE_SKILL_DATA.verbs].sort());
+  });
+});
+
+describe('R3227 the spawn plan on the real natural ground (probeColumn + planSpawns + naturalBlock)', () => {
+  const natural = (x: number, y: number, z: number): number => naturalBlock(x, y, z);
+  const find = (biome: 'meadow' | 'desert' | 'snow'): { x: number; z: number } => {
+    for (let r = 160; r < 4000; r += 24) for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]] as const) if (naturalBiome(144 + dx, 144 + dz) === biome) return { x: 144 + dx, z: 144 + dz };
+    throw new Error(`no ${biome}`);
+  };
+  const kindsSeen = (at: { x: number; z: number }, y: number, night: boolean, buckets = 400): Set<string> => {
+    const seen = new Set<string>();
+    for (let b = 0; b < buckets; b++) for (const s of planSpawns({ seed: 99, bucket: b, player: { x: at.x, y, z: at.z }, night, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
+    return seen;
+  };
+  it('slimes come on the meadow surface at night only', () => {
+    const at = find('meadow');
+    const y = naturalHeight(at.x, at.z) + 1;
+    expect(kindsSeen(at, y, true).has('slime')).toBe(true);
+    expect(kindsSeen(at, y, false).has('slime')).toBe(false);
+  });
+  it('no enemy comes inside the town', () => {
+    expect(kindsSeen({ x: 144, z: 144 }, 4, true).size).toBe(0);
+  });
+  it('the mine band has bats in meadow caves, scorpions under the desert, golems under the snow', () => {
+    for (const [biome, kind] of [['meadow', 'bat'], ['desert', 'scorpion'], ['snow', 'ice_golem']] as const) {
+      let found = false;
+      // natural caves are noise: walk the mine band of a few hundred columns of that biome until one holds the kind
+      for (let dx = -3000; dx <= 3000 && !found; dx += 60) for (let dz = -3000; dz <= 3000 && !found; dz += 60) {
+        if (naturalBiome(144 + dx, 144 + dz) !== biome) continue;
+        for (let y = -20; y > -140 && !found; y -= 5) {
+          const spot = probeColumn(natural, 144 + dx, 144 + dz, y);
+          if (spot && enemyKindsAt(spot, false).includes(kind)) found = true;
+        }
+      }
+      expect(found, `${kind} under ${biome}`).toBe(true);
+    }
+  });
+  it('the plan itself puts a bat swarm in a meadow cave and nothing on the cave floor of the town map', () => {
+    let at: { x: number; z: number; y: number } | null = null;
+    for (let dx = 160; dx <= 3000 && !at; dx += 20) for (let y = -20; y > -120 && !at; y -= 5) {
+      const spot = probeColumn(natural, 144 + dx, 144, y);
+      if (spot && spot.cave && spot.biome === 'meadow') at = { x: 144 + dx, z: 144, y };
+    }
+    expect(at).not.toBeNull();
+    const seen = new Set<string>();
+    for (let b = 0; b < 600; b++) for (const s of planSpawns({ seed: 5, bucket: b, player: { x: at!.x, y: at!.y, z: at!.z }, night: false, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
+    expect(seen.has('bat')).toBe(true);
+    expect(kindsSeen({ x: 100, z: 100 }, -40, false).size).toBe(0);
+  });
+});

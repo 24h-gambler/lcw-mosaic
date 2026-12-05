@@ -16,7 +16,7 @@ const anon = { 'content-type': 'application/json' };
 const platform = (toss = false) =>
   new PlatformDO(
     { storage: fakeDurableStorage() },
-    { PLATFORM: undefined as never, LCW_OPERATOR_TOKEN: TOKEN, ...(toss ? { TOSS_CLIENT_KEY: 'test_ck_unit', TOSS_SECRET_KEY: 'test_sk_unit' } : {}) } as LcwEnv
+    { PLATFORM: undefined as never, LCW_OPERATOR_TOKEN: TOKEN, ...(toss ? { TOSS_CLIENT_KEY: 'live_ck_unit', TOSS_SECRET_KEY: 'live_sk_unit' } : {}) } as LcwEnv
   );
 async function call(p: PlatformDO, method: string, path: string, body?: unknown, headers: Record<string, string> = anon) {
   const res = await p.fetch(new Request(`https://x${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));

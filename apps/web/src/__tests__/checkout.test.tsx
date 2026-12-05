@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { PLAN_PRICES_KRW } from '@lcw/quota';
 import { App } from '../App.js';
 import { routeFromPath } from '../main.js';
-import { CheckoutSection, originOf, tossReturnOf, validContact } from '../site/Checkout.js';
+import { CheckoutSection, originOf, payTestOf, tossReturnOf, validContact } from '../site/Checkout.js';
 import { parseSitePath, prerenderPaths } from '../site/routes.js';
 import { TRY_PLANS_PATH, TryScene } from '../site/TryScene.js';
 import { SeatsAdminPage } from '../SeatsPage.js';
@@ -51,7 +51,7 @@ describe('R326 plans step on /pricing', () => {
     expect(html).toContain('주문 넣기 (계좌이체)');
     // the refund rule is shown before payment (docs/16 #10)
     expect(html).toContain('이용을 시작하면 환불되지 않습니다');
-    const live = renderToStaticMarkup(<CheckoutSection config={{ ...cfg, mode: 'live', client_key: 'test_ck_x' }} />);
+    const live = renderToStaticMarkup(<CheckoutSection config={{ ...cfg, mode: 'live', client_key: 'live_ck_x' }} />);
     expect(live).not.toContain('계좌이체');
     expect(live).toContain('결제하기');
     expect(render('/pricing')).toContain('id="plans"');
@@ -67,6 +67,29 @@ describe('R326 plans step on /pricing', () => {
     expect(validContact('010-1234-5678')).toBe(true);
     expect(validContact('a@b.co')).toBe(true);
     expect(validContact('12')).toBe(false);
+  });
+});
+
+describe('R3227 card test and no tutoring wording on the plans step', () => {
+  it('the transfer band names the LCW team, not a teacher', () => {
+    const html = renderToStaticMarkup(<CheckoutSection config={cfg} />);
+    expect(html).toContain('LCW 운영팀');
+    expect(html).not.toContain('선생님');
+  });
+
+  it('?paytest=1 with server test keys shows the sandbox card band and button instead of the transfer band', () => {
+    const t = { ...cfg, card_test: true, test_client_key: 'test_ck_x' };
+    const on = renderToStaticMarkup(<CheckoutSection config={t} initialSearch="?paytest=1" />);
+    expect(on).toContain('data-testid="card-test-band"');
+    expect(on).toContain('카드 결제 시험하기');
+    expect(on).not.toContain('data-testid="test-band"');
+    // a plain visit keeps the real transfer order; no test keys → no card test even with the query
+    expect(renderToStaticMarkup(<CheckoutSection config={t} initialSearch="" />)).toContain('주문 넣기 (계좌이체)');
+    expect(renderToStaticMarkup(<CheckoutSection config={cfg} initialSearch="?paytest=1" />)).not.toContain('카드 결제 시험하기');
+    // live keys win: never a test button on a live page
+    expect(renderToStaticMarkup(<CheckoutSection config={{ ...t, mode: 'live', client_key: 'live_ck_x' }} initialSearch="?paytest=1" />)).not.toContain('카드 결제 시험하기');
+    expect(payTestOf('?paytest=1')).toBe(true);
+    expect(payTestOf('?paytest=0')).toBe(false);
   });
 });
 

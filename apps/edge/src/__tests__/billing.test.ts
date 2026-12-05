@@ -12,10 +12,10 @@ const TOKEN = 'op-token-0123456789abcdef';
 const op = { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' };
 const anon = { 'content-type': 'application/json' };
 const bearer = (t: string) => ({ authorization: `Bearer ${t}`, 'content-type': 'application/json' });
-const platform = (toss = false) =>
+const platform = (toss = false, extra: Partial<LcwEnv> = {}) =>
   new PlatformDO(
     { storage: fakeDurableStorage() },
-    { PLATFORM: undefined as never, LCW_OPERATOR_TOKEN: TOKEN, ...(toss ? { TOSS_CLIENT_KEY: 'test_ck_unit', TOSS_SECRET_KEY: 'test_sk_unit' } : {}) } as LcwEnv
+    { PLATFORM: undefined as never, LCW_OPERATOR_TOKEN: TOKEN, ...(toss ? { TOSS_CLIENT_KEY: 'live_ck_unit', TOSS_SECRET_KEY: 'live_sk_unit' } : {}), ...extra } as LcwEnv
   );
 async function call(p: PlatformDO, method: string, path: string, body?: unknown, headers: Record<string, string> = op) {
   const res = await p.fetch(new Request(`https://x${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
@@ -52,7 +52,7 @@ describe('R326 billing: plan choice → order at the server price', () => {
     expect(r.body).toMatchObject({ mode: 'test', plans: PLAN_PRICES_KRW });
     expect(r.body.client_key).toBeUndefined();
     expect(r.headers.get('cache-control')).toContain('max-age=300');
-    expect((await call(platform(true), 'GET', '/v1/billing/config', undefined, anon)).body).toMatchObject({ mode: 'live', client_key: 'test_ck_unit' });
+    expect((await call(platform(true), 'GET', '/v1/billing/config', undefined, anon)).body).toMatchObject({ mode: 'live', client_key: 'live_ck_unit' });
   });
 
   it('test mode: the order waits for a transfer in the operator inbox, bound to the child, and opens no seat', async () => {
@@ -100,7 +100,7 @@ describe('R326 billing live: Toss confirm', () => {
     expect(r.body).toMatchObject({ ok: true, status: 'seat_issued' });
     expect(seen).toHaveLength(1);
     expect(seen[0]!.url).toBe(TOSS_CONFIRM_URL);
-    expect(seen[0]!.auth).toBe(`Basic ${btoa('test_sk_unit:')}`);
+    expect(seen[0]!.auth).toBe(`Basic ${btoa('live_sk_unit:')}`);
     expect(seen[0]!.body).toEqual({ paymentKey: 'pk_live_123456', orderId: o.order_id, amount: 14_900 });
     expect(seatsOf(p, 'kid-l')).toBe(1);
     // the seat lifts the free-trial gate on the device
@@ -211,5 +211,62 @@ describe('R326 billing live: Toss confirm', () => {
     vi.stubGlobal('fetch', async () => tossOk(19_900, o.order_id));
     expect((await call(p, 'POST', '/v1/billing/confirm', { order_id: o.order_id, payment_key: 'pk_live_dddddd', amount: 19_900 }, anon)).body).toMatchObject({ ok: true, status: 'paid' });
     expect((await call(p, 'GET', '/v1/admin/billing/orders')).body.orders[0]).toMatchObject({ id: o.order_id, status: 'paid' });
+  });
+});
+
+describe('R3227 card test (Toss sandbox) and the order card', () => {
+  const testKeys = { TOSS_TEST_CLIENT_KEY: 'test_ck_unit', TOSS_TEST_SECRET_KEY: 'test_sk_unit' };
+  const tossOk = (amount: number, orderId: string) => new Response(JSON.stringify({ status: 'DONE', totalAmount: amount, orderId }), { status: 200 });
+  const cards = (p: PlatformDO) => sqlOf(p).all('select ref, card from ops_card_outbox').map((r: any) => ({ ref: r.ref, ...JSON.parse(r.card) }));
+
+  it('Toss test keys in the live slot stay test mode (a sandbox payment must never open a seat)', async () => {
+    const p = platform(false, { TOSS_CLIENT_KEY: 'test_ck_x', TOSS_SECRET_KEY: 'test_sk_x' });
+    expect((await call(p, 'GET', '/v1/billing/config', undefined, anon)).body).toMatchObject({ mode: 'test' });
+    expect((await call(p, 'POST', '/v1/billing/checkout', checkout, anon)).body).toMatchObject({ mode: 'test', status: 'transfer_wait' });
+  });
+
+  it('runs the card window and confirm end to end with the test secret, ends test_paid, opens no seat and stays out of the inbox and the numbers', async () => {
+    const p = platform(false, testKeys);
+    const cfg = (await call(p, 'GET', '/v1/billing/config', undefined, anon)).body;
+    expect(cfg).toMatchObject({ mode: 'test', card_test: true, test_client_key: 'test_ck_unit' });
+    expect(cfg.client_key).toBeUndefined();
+    const dev = await kid(p, 'kid-ct', 'fam-ct');
+    const o = (await call(p, 'POST', '/v1/billing/checkout', { ...checkout, pay: 'card_test' }, dev)).body;
+    expect(o).toMatchObject({ mode: 'card_test', status: 'pending_payment', amount_krw: 14_900 });
+    const seen: string[] = [];
+    vi.stubGlobal('fetch', async (_u: string, init: RequestInit) => {
+      seen.push(String((init.headers as Record<string, string>).authorization));
+      return tossOk(14_900, o.order_id);
+    });
+    const r = await call(p, 'POST', '/v1/billing/confirm', { order_id: o.order_id, payment_key: 'tgen_test_123456', amount: 14_900 }, anon);
+    expect(r.body).toMatchObject({ ok: true, status: 'test_paid' });
+    expect(seen).toEqual([`Basic ${btoa('test_sk_unit:')}`]);
+    expect(seatsOf(p, 'kid-ct')).toBe(0);
+    // a reload of the done page is the same answer, no second call
+    expect((await call(p, 'POST', '/v1/billing/confirm', { order_id: o.order_id, payment_key: 'tgen_test_123456', amount: 14_900 }, anon)).body).toMatchObject({ status: 'test_paid' });
+    expect(seen).toHaveLength(1);
+    expect((await call(p, 'GET', '/v1/admin/billing/orders')).body.orders.filter((x: any) => x.status !== 'test_paid')).toHaveLength(0);
+    expect((await call(p, 'GET', '/v1/admin/billing/sources')).body.rows).toHaveLength(0);
+    expect(cards(p).filter((c: any) => c.ref.includes(':order:'))).toHaveLength(0);
+  });
+
+  it('without test keys a card-test order is refused; live keys win over test keys', async () => {
+    expect((await call(platform(), 'POST', '/v1/billing/checkout', { ...checkout, pay: 'card_test' }, anon)).body).toEqual({ error: 'card_test_off' });
+    const live = platform(true, testKeys);
+    expect((await call(live, 'GET', '/v1/billing/config', undefined, anon)).body.card_test).toBeUndefined();
+    expect((await call(live, 'POST', '/v1/billing/checkout', { ...checkout, pay: 'card_test' }, anon)).body).toMatchObject({ mode: 'live' });
+  });
+
+  it('a transfer order puts one hub card in front of the operator with numbers only; a smoke order does not', async () => {
+    const p = platform();
+    const o = (await call(p, 'POST', '/v1/billing/checkout', { ...checkout, payer_name: '김보호', contact: '010-9999-8888' }, anon)).body;
+    const c = cards(p);
+    expect(c).toHaveLength(1);
+    expect(c[0]).toMatchObject({ ref: `outsourcing:lcw:order:${o.order_id}`, importance: 2, keep: 'until_acted' });
+    expect(c[0].title).toContain('Solo 1개월 14,900원');
+    expect(JSON.stringify(c[0])).not.toMatch(/김보호|9999/);
+    expect(c[0].actions[0].url).toMatch(/\/seats$/);
+    await call(p, 'POST', '/v1/billing/checkout', { ...checkout, src: 'smoke:deploy' }, anon);
+    expect(cards(p)).toHaveLength(1);
   });
 });

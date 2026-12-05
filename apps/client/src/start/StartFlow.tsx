@@ -388,8 +388,9 @@ export function StartFlow(props: StartFlowProps): React.ReactElement | null {
             <Say line={X.makeWorld} help={helpKo} />
           </button>
         ) : null}
-        <LessonJoin help={helpKo} fetchFn={fetchFn} onSession={joinedByCode} />
+        {/* R3227: a friend's world before the class code — the world is the product, a lesson is an extra */}
         <FriendWorld help={helpKo} />
+        <LessonJoin help={helpKo} fetchFn={fetchFn} onSession={joinedByCode} />
         {/* R329: one line back to the introduction, so the world's first screen is never a dead end. */}
         <a className="lcw-start__link" href="/about" data-testid="start-intro">
           <Say line={X.intro} help={helpKo} />

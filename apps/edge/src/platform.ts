@@ -52,7 +52,7 @@ import {
 } from './do-sqlite.js';
 import { EdgePlatformDb, LessonDO, WorldDO, type SqliteExecutor } from './storage.js';
 import { ROOM_CONNECT_PATH, ROOM_TICKET_SCHEMA, buildRoomApp, redeemRoomTicket, routeRoomConnect } from './room.js';
-import { OPS_CARD_ORIGIN, enqueuePendingAutoCloseCards, enqueueRecentStudentDays } from './ops-cards.js';
+import { OPS_CARD_ORIGIN, OPS_CARD_SCHEMA, billingOrderCard, enqueueCard, enqueuePendingAutoCloseCards, enqueueRecentStudentDays } from './ops-cards.js';
 
 /**
  * Production platform (entry module: worker.ts). One SQLite Durable Object ("platform") holds the relational
@@ -86,6 +86,13 @@ export interface LcwEnv {
    */
   TOSS_CLIENT_KEY?: string;
   TOSS_SECRET_KEY?: string;
+  /**
+   * R3227: the company's Toss TEST keys (test_ck_ / test_sk_, sandbox — no money). With them and no live keys,
+   * `/pricing?paytest=1#plans` runs the real card window and confirm end to end; such orders never open a seat.
+   * Secrets: `wrangler secret put TOSS_TEST_CLIENT_KEY` / `TOSS_TEST_SECRET_KEY`.
+   */
+  TOSS_TEST_CLIENT_KEY?: string;
+  TOSS_TEST_SECRET_KEY?: string;
   /** Operator (teacher) token — `wrangler secret put LCW_OPERATOR_TOKEN`. Unset → gated routes fail closed. */
   LCW_OPERATOR_TOKEN?: string;
   /** Secret: teacher/operator Google emails, comma separated (operator-login.ts). Never in the repository. */
@@ -1203,6 +1210,12 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
       randomBytes: familyDeps.randomBytes,
       sha256Hex,
       toss: { clientKey: env.TOSS_CLIENT_KEY, secretKey: env.TOSS_SECRET_KEY },
+      tossTest: { clientKey: env.TOSS_TEST_CLIENT_KEY, secretKey: env.TOSS_TEST_SECRET_KEY },
+      // R3227: an order the operator must act on goes to the hub at once (ops-cards.ts, pulled by the spine relay)
+      notify: (n) => {
+        platform.sql.exec(OPS_CARD_SCHEMA);
+        enqueueCard(platform.sql, billingOrderCard(n, env.LCW_PUBLIC_ORIGIN ?? OPS_CARD_ORIGIN), familyDeps.nowMs());
+      },
       deviceChild: async (req) => (await platform.deviceFromRequest(req))?.player_id ?? null
     })
   );

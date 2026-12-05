@@ -54,9 +54,10 @@ export function LogoMark(): React.ReactElement {
 }
 
 const NAV_ITEMS: ReadonlyArray<{ to: string; label: string }> = [
-  { to: '/parents', label: NAV.parents },
+  // R3227 (Dan 12-05 "과외 플랫폼으로 아직도 인식"): the world first, then the guardians, then the price. The lessons
+  // with a teacher stay one footer link and one landing section (docs/14 2장) — an extra, not the front door.
   { to: '/play', label: NAV.play },
-  { to: '/tutoring', label: NAV.tutoring },
+  { to: '/parents', label: NAV.parents },
   { to: '/pricing', label: NAV.pricing }
 ];
 

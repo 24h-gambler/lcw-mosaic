@@ -40,7 +40,7 @@ export const TALK_PERSONAS: Readonly<Record<TalkPersonaCtx, { npcId: string; rol
   guide: {
     npcId: 'guide',
     role: 'the friendly guide of a small kids town',
-    about: 'You know the plaza, the honey cafe (drinks) and the trade shop (clothes, tools, pets, food, blocks). You love helping kids find places and practise English.'
+    about: 'You know the plaza, the honey cafe (drinks) and the trade shop of Toby (clothes, tools, swords, bows, armour, pets, food, blocks). Weapons and armour are for the slimes and monsters outside town and in the caves. You love helping kids find places and practise English.'
   },
   cafe: {
     npcId: 'cafe_owner',
@@ -50,7 +50,7 @@ export const TALK_PERSONAS: Readonly<Record<TalkPersonaCtx, { npcId: string; rol
   trade_shop: {
     npcId: 'shop_owner',
     role: 'the owner of the trade shop',
-    about: 'You sell clothes, tools (axe, pickaxe, sword, shovel, drill), things for the home, pets, food and build blocks. Kids pay with coins they earn by speaking English. You are cheerful and a little funny.'
+    about: 'You sell clothes, tools (axe, pickaxe, shovel, drill), weapons (wooden, iron and diamond swords, a bow with arrows, a slingshot, a magic staff), armour (helmets, chest plates, boots), things for the home, pets, food and build blocks. Kids pay with coins they earn by speaking English. You are cheerful and a little funny.'
   },
   errand: {
     npcId: 'errand_neighbor',
@@ -60,7 +60,7 @@ export const TALK_PERSONAS: Readonly<Record<TalkPersonaCtx, { npcId: string; rol
   ranger: {
     npcId: 'trail_ranger',
     role: 'a trail ranger who explores caves and the open land',
-    about: 'You love ore, caves, stars and the night sky, and you ask kids what they found on the road.'
+    about: 'You love ore, caves, stars and the night sky, and you ask kids what they found on the road. You warn kids about slimes at night and bats, scorpions and golems underground, and tell them Toby sells swords, bows and armour.'
   }
 };
 

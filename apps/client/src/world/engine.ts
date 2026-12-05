@@ -4,8 +4,9 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, isCaveCell, lootChestAt, matchVoiceSkill, mineTierOf, naturalBiome, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, townProtected, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
-import { EnemyField, enemyHeight, enemyRadius, floorFrom, type Enemy } from './combat.js';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
+import { recognizeVoiceSkill } from '@lcw/converse';
+import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
 import { SCENE_IDS } from './api.js';
@@ -1419,7 +1420,8 @@ ${line(s.help)}` : line(s.text), 4000);
       return Math.hypot(dx, dz) <= reach + enemyRadius(e.kind) && Math.abs(wrapAngle(Math.atan2(dx, dz) - viewYaw())) < 1.2;
     });
   const castSkill = (text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean } => {
-    const sk = matchVoiceSkill(text);
+    const m = recognizeVoiceSkill(text);
+    const sk = m.matched && m.verb && m.grade ? { verb: m.verb, grade: m.grade } : null;
     if (!sk) {
       hud.notice(W.skillMissed, 2600);
       return { cast: false };
@@ -1491,25 +1493,7 @@ ${line(s.help)}` : line(s.text), 4000);
     });
   };
   const stopSkillVoice = (): void => voiceSession?.stop();
-  /** What the spawn plan may find at (x, z) near height `aroundY`: the standing cell, or null (no floor / no room). */
-  const probeSpot = (x: number, z: number, aroundY: number): SpawnSpot | null => {
-    const band = getVerticalBandAtY(aroundY).id;
-    const biome = naturalBiome(x, z);
-    const air = (y: number): boolean => !isSolid(x, y, z) && blockAt(x, y, z) === 0;
-    if (band === 'sky_island' || band === 'space_station' || band === 'deep_space') {
-      const y = Math.floor(aroundY) + 1;
-      return air(y) && air(y + 1) ? { x, y, z, biome: 'meadow', cave: false, openSky: true } : null;
-    }
-    for (let y = Math.floor(aroundY) + 8; y >= Math.floor(aroundY) - 12; y--) {
-      if (!isSolid(x, y, z)) continue;
-      const fy = y + collideHeight(blockAt(x, y, z));
-      if (!air(y + 1) || !air(y + 2)) return null;
-      let open = true;
-      for (let u = y + 3; u <= y + 12 && open; u++) if (isSolid(x, u, z)) open = false;
-      return { x, y: fy, z, biome, cave: isCaveCell(x, y + 1, z), openSky: open };
-    }
-    return null;
-  };
+  const probeSpot = (x: number, z: number, aroundY: number): SpawnSpot | null => probeColumn(blockAt, x, z, aroundY);
   const worldSeed = (): number => hashSeedToUint32(builder.worldTag || 'solo', 'combat');
   const combatTick = (dt: number, now: number): void => {
     const play = !paused && !attract && !lessonMode;
@@ -1519,7 +1503,7 @@ ${line(s.help)}` : line(s.text), 4000);
       if (bucket !== spawnBucket) {
         spawnBucket = bucket;
         const night = sky.hour < 5 || sky.hour > 19;
-        for (const sp of planSpawns({ seed: worldSeed(), bucket, player: { x: body.x, y: body.y, z: body.z }, night, alive: enemies.alive, probe: probeSpot, safe: townProtected })) {
+        for (const sp of planSpawns({ seed: worldSeed(), bucket, player: { x: body.x, y: body.y, z: body.z }, night, alive: enemies.alive, probe: probeSpot, safe: inTownMap })) {
           if (enemies.add(sp, '')) combatCounts.spawned++;
         }
         enemies.despawnFar(body.x, body.z);

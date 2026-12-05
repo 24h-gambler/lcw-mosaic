@@ -8,12 +8,15 @@ import {
   hospitalFee,
   hpToPct,
   killPay,
-  matchVoiceSkill,
   planSpawns,
   skillEffect,
   skillReady,
   weaponIdOf,
   weaponInHand,
+  toolBreakSeconds,
+  pickTier,
+  mineTierOf,
+  BK,
   type SpawnSpot
 } from '../index.js';
 
@@ -132,27 +135,29 @@ describe('spawn plan is deterministic', () => {
 });
 
 describe('voice skills (docs/03 D9)', () => {
-  it('the three grades from the table examples', () => {
-    expect(matchVoiceSkill('Freeze!')).toMatchObject({ verb: 'freeze', grade: 'word' });
-    expect(matchVoiceSkill('Freeze the big slime!')).toMatchObject({ verb: 'freeze', grade: 'phrase', target: 'big slime' });
-    expect(matchVoiceSkill('Freeze the big slime so that I can escape!')).toMatchObject({ verb: 'freeze', grade: 'sentence', target: 'big slime' });
+  const w = (verb: string, grade: 'word' | 'phrase' | 'sentence', weapon = 'hand') => skillEffect({ verb, grade }, weapon);
+  it('power 1 / 1.5 / 2.5, wand x1.5 on top, a sentence adds its side effect', () => {
+    expect(w('freeze', 'word').power).toBe(1);
+    expect(w('freeze', 'phrase').power).toBe(1.5);
+    expect(w('freeze', 'sentence').power).toBe(2.5);
+    expect(w('freeze', 'phrase', 'wand').power).toBeCloseTo(2.25);
+    expect(w('freeze', 'sentence').bonus).toBe(true);
+    expect(w('freeze', 'phrase').bonus).toBe(false);
+    expect(w('freeze', 'sentence').reachM).toBeGreaterThan(w('freeze', 'word').reachM);
   });
-  it('knows all 12 verbs and nothing else', () => {
-    for (const v of TUNING.combat.voiceSkillVerbs) expect(matchVoiceSkill(`${v}!`)?.verb).toBe(v);
+  it('each of the 12 verbs does something, scaled by the grade', () => {
     expect(TUNING.combat.voiceSkillVerbs).toHaveLength(12);
-    expect(matchVoiceSkill('hello there')).toBeNull();
-    expect(matchVoiceSkill('')).toBeNull();
-    expect(matchVoiceSkill('please freeze')).toBeNull();
+    expect(w('burn', 'phrase').damage).toBe(Math.round(3 * 1.5));
+    expect(w('heal', 'phrase').healPct).toBeCloseTo(22.5);
+    expect(w('freeze', 'word').seconds).toBeCloseTo(2.5);
+    expect(w('push', 'word').distance).toBeGreaterThan(0);
+    expect(w('pull', 'word').distance).toBeGreaterThan(0);
+    expect(w('shield', 'sentence').seconds).toBeCloseTo(12.5);
+    expect(w('call', 'sentence').count).toBeGreaterThanOrEqual(2);
+    expect(w('break', 'sentence').count).toBeGreaterThanOrEqual(2);
+    for (const v of ['jump', 'light', 'slow', 'hide']) expect(w(v, 'word').seconds).toBeGreaterThan(0);
   });
-  it('power 1 / 1.5 / 2.5, wand x1.5 on top, one 8 s cooldown', () => {
-    const w = (t: string, weapon = 'hand') => skillEffect(matchVoiceSkill(t)!, weapon);
-    expect(w('freeze!').power).toBe(1);
-    expect(w('freeze the slime').power).toBe(1.5);
-    expect(w('freeze the slime so that I can run').power).toBe(2.5);
-    expect(w('freeze the slime', 'wand').power).toBeCloseTo(2.25);
-    expect(w('freeze the slime so that I can run').bonus).toBe(true);
-    expect(w('burn the slime').damage).toBe(Math.round(3 * 1.5));
-    expect(w('heal me').healPct).toBeCloseTo(22.5);
+  it('one 8 s cooldown for every verb', () => {
     expect(skillReady(0, 7999).ready).toBe(false);
     expect(skillReady(0, 8000).ready).toBe(true);
     expect(skillReady(-1e9, 0).ready).toBe(true);
@@ -166,5 +171,24 @@ describe('kill pay is capped per day', () => {
     expect(killPay('void_fragment', TUNING.combat.serverCaps.dailyCoins - 40)).toBe(40);
     expect(killPay('slime', TUNING.combat.serverCaps.dailyCoins)).toBe(0);
     expect(killPay('dragon', 0)).toBe(0);
+  });
+});
+
+describe('the tools in hand change what breaks and how fast (docs/03 D2), with the new swords and bow', () => {
+  it('a sword of any metal cuts soft blocks fast and wood at the bare-hand time; an axe the reverse', () => {
+    const hand = toolBreakSeconds(BK.leaves, null);
+    for (const sw of ['sword', 'wood_sword', 'iron_sword', 'diamond_sword']) expect(toolBreakSeconds(BK.leaves, sw), sw).toBeLessThan(hand);
+    expect(toolBreakSeconds(BK.log, 'iron_sword')).toBe(toolBreakSeconds(BK.log, null));
+    expect(toolBreakSeconds(BK.log, 'axe')).toBeLessThan(toolBreakSeconds(BK.log, null));
+    expect(toolBreakSeconds(BK.stone, 'pickaxe')).toBeLessThan(toolBreakSeconds(BK.stone, null));
+    expect(toolBreakSeconds(BK.stone, 'axe')).toBe(toolBreakSeconds(BK.stone, null));
+  });
+  it('a bow or a staff is no mining tool, a pickaxe is no weapon; the ore tiers stay', () => {
+    expect(pickTier('bow')).toBe(0);
+    expect(pickTier('wand')).toBe(0);
+    expect(weaponIdOf('iron_pickaxe')).toBeNull();
+    expect(weaponIdOf('drill')).toBeNull();
+    expect(mineTierOf(['wood_sword', 'bow', 'iron_pickaxe'])).toBe(2);
+    expect(mineTierOf(['diamond_sword'])).toBe(0);
   });
 });

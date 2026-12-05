@@ -2,7 +2,7 @@
  * R3227 combat of the 3D world (docs/03 D9): the pure rules the screen and the server both read — what a weapon hits
  * for, what hurts the child and how armour and the guard take it down, which enemy lives where and when, the
  * deterministic spawn plan (seed + time bucket in, positions out: no clock, no Math.random), the hospital fee, the
- * voice skills on `V` (12 verbs, three grades, list matching on the device, no model) and the kill/knock-out
+ * voice skills on `V` (12 verbs, three grades: what each verb does; the matching is @lcw/converse) and the kill/knock-out
  * bookkeeping the edge route checks. Every number is in TUNING.combat (one place, AGENTS 4.10).
  */
 import { TUNING } from './tuning.js';
@@ -168,33 +168,13 @@ export function planSpawns(p: SpawnPlanInput): PlannedSpawn[] {
 // ---- Voice skills (docs/03 D9): V + a command, matched against lists on the device
 
 export type VoiceGrade = 'word' | 'phrase' | 'sentence';
+/**
+ * A recognised voice skill: the verb and how much was said. The matching itself is one place for the whole app:
+ * `recognizeVoiceSkill` in @lcw/converse (WP-508, list matching, no model); the world passes its answer here.
+ */
 export interface VoiceSkill {
   verb: string;
   grade: VoiceGrade;
-  /** the words after the verb that name what it is for ("the big slime"), as said */
-  target: string;
-}
-
-const PURPOSE = /\b(so that|so i can|in order to|because|to)\b/;
-const FILLERS = new Set(['the', 'a', 'an', 'that', 'this', 'please', 'my']);
-
-/**
- * Match a spoken line against the 12 verbs: the verb must come first ("Freeze!"), what follows names the target
- * ("Freeze the big slime"), and a reason or purpose after it ("... so that I can escape") makes it a sentence.
- * Returns null when no verb starts the line (the word is not a skill: nothing happens).
- */
-export function matchVoiceSkill(text: string): VoiceSkill | null {
-  const t = text.toLowerCase().replace(/[^a-z' ]+/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!t) return null;
-  const words = t.split(' ');
-  const verb = words[0]!;
-  if (!TUNING.combat.voiceSkillVerbs.includes(verb)) return null;
-  const rest = words.slice(1).filter((w) => !FILLERS.has(w));
-  const restText = words.slice(1).join(' ');
-  const hasPurpose = PURPOSE.test(` ${restText} `) && rest.length >= 3;
-  const grade: VoiceGrade = hasPurpose ? 'sentence' : rest.length > 0 ? 'phrase' : 'word';
-  const beforePurpose = restText.split(PURPOSE)[0] ?? restText;
-  return { verb, grade, target: beforePurpose.split(' ').filter((w) => w && !FILLERS.has(w)).join(' ') };
 }
 
 export interface SkillEffect {

@@ -5,8 +5,10 @@
  */
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { TUNING } from '@lcw/sim-core';
-import { EnemyField, floorFrom, type EnemyHooks } from '../world/combat.js';
+import { TUNING, enemyKindsAt, naturalBiome, naturalBlock, naturalHeight, planSpawns } from '@lcw/sim-core';
+import { recognizeVoiceSkill } from '@lcw/converse';
+import { VOICE_SKILL_DATA } from '@lcw/content';
+import { EnemyField, floorFrom, probeColumn, inTownMap, type EnemyHooks } from '../world/combat.js';
 
 function field(over: Partial<EnemyHooks> = {}) {
   const hurts: Array<{ kind: string; hp: number }> = [];
@@ -147,5 +149,65 @@ describe('R3227 enemies on the screen', () => {
     const solid = (x: number, y: number) => (y <= 2 && x >= 0 ? 1 : 0);
     // block id 1 is a solid cube in blocks.ts collideHeight
     expect(floorFrom((x, y) => solid(x, y), 3, 3, 9, -5)).toBeGreaterThanOrEqual(3);
+  });
+});
+
+describe('R3227 voice skills use the one matcher of the app (converse recognizeVoiceSkill)', () => {
+  it('the three grades of the docs/03 D9 examples', () => {
+    expect(recognizeVoiceSkill('Freeze!')).toMatchObject({ matched: true, verb: 'freeze', grade: 'word' });
+    expect(recognizeVoiceSkill('Freeze the big slime!')).toMatchObject({ verb: 'freeze', grade: 'phrase' });
+    expect(recognizeVoiceSkill('Freeze the big slime so that I can escape!')).toMatchObject({ verb: 'freeze', grade: 'sentence' });
+    expect(recognizeVoiceSkill('hello there').matched).toBe(false);
+  });
+  it('the verbs the world acts on are the 12 of the matcher', () => {
+    expect([...TUNING.combat.voiceSkillVerbs].sort()).toEqual([...VOICE_SKILL_DATA.verbs].sort());
+  });
+});
+
+describe('R3227 the spawn plan on the real natural ground (probeColumn + planSpawns + naturalBlock)', () => {
+  const natural = (x: number, y: number, z: number): number => naturalBlock(x, y, z);
+  const find = (biome: 'meadow' | 'desert' | 'snow'): { x: number; z: number } => {
+    for (let r = 160; r < 4000; r += 24) for (const [dx, dz] of [[r, 0], [-r, 0], [0, r], [0, -r], [r, r], [-r, -r], [r, -r], [-r, r]] as const) if (naturalBiome(144 + dx, 144 + dz) === biome) return { x: 144 + dx, z: 144 + dz };
+    throw new Error(`no ${biome}`);
+  };
+  const kindsSeen = (at: { x: number; z: number }, y: number, night: boolean, buckets = 400): Set<string> => {
+    const seen = new Set<string>();
+    for (let b = 0; b < buckets; b++) for (const s of planSpawns({ seed: 99, bucket: b, player: { x: at.x, y, z: at.z }, night, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
+    return seen;
+  };
+  it('slimes come on the meadow surface at night only', () => {
+    const at = find('meadow');
+    const y = naturalHeight(at.x, at.z) + 1;
+    expect(kindsSeen(at, y, true).has('slime')).toBe(true);
+    expect(kindsSeen(at, y, false).has('slime')).toBe(false);
+  });
+  it('no enemy comes inside the town', () => {
+    expect(kindsSeen({ x: 144, z: 144 }, 4, true).size).toBe(0);
+  });
+  it('the mine band has bats in meadow caves, scorpions under the desert, golems under the snow', () => {
+    for (const [biome, kind] of [['meadow', 'bat'], ['desert', 'scorpion'], ['snow', 'ice_golem']] as const) {
+      let found = false;
+      // natural caves are noise: walk the mine band of a few hundred columns of that biome until one holds the kind
+      for (let dx = -3000; dx <= 3000 && !found; dx += 60) for (let dz = -3000; dz <= 3000 && !found; dz += 60) {
+        if (naturalBiome(144 + dx, 144 + dz) !== biome) continue;
+        for (let y = -20; y > -140 && !found; y -= 5) {
+          const spot = probeColumn(natural, 144 + dx, 144 + dz, y);
+          if (spot && enemyKindsAt(spot, false).includes(kind)) found = true;
+        }
+      }
+      expect(found, `${kind} under ${biome}`).toBe(true);
+    }
+  });
+  it('the plan itself puts a bat swarm in a meadow cave and nothing on the cave floor of the town map', () => {
+    let at: { x: number; z: number; y: number } | null = null;
+    for (let dx = 160; dx <= 3000 && !at; dx += 20) for (let y = -20; y > -120 && !at; y -= 5) {
+      const spot = probeColumn(natural, 144 + dx, 144, y);
+      if (spot && spot.cave && spot.biome === 'meadow') at = { x: 144 + dx, z: 144, y };
+    }
+    expect(at).not.toBeNull();
+    const seen = new Set<string>();
+    for (let b = 0; b < 600; b++) for (const s of planSpawns({ seed: 5, bucket: b, player: { x: at!.x, y: at!.y, z: at!.z }, night: false, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
+    expect(seen.has('bat')).toBe(true);
+    expect(kindsSeen({ x: 100, z: 100 }, -40, false).size).toBe(0);
   });
 });

@@ -4,7 +4,7 @@
  * numbers are sim-core combat.ts / TUNING.combat; this file is the screen side: meshes, movement, projectiles.
  */
 import * as THREE from 'three';
-import { TUNING, planSpawns, type PlannedSpawn, type EnemyKind } from '@lcw/sim-core';
+import { TUNING, getVerticalBandAtY, isCaveCell, naturalBiome, planSpawns, type PlannedSpawn, type EnemyKind, type SpawnSpot } from '@lcw/sim-core';
 import { collideHeight } from './blocks.js';
 
 type Def = (typeof TUNING.combat.enemies)[string];
@@ -369,5 +369,33 @@ export function floorFrom(getBlock: (x: number, y: number, z: number) => number,
   }
   return minY;
 }
+
+/**
+ * What the spawn plan may find at (x, z) near height `aroundY`: the standing cell (floor with two cells of air over it,
+ * its biome, whether it is a natural cave cell and whether the sky is open), or in the open-air bands (sky island,
+ * station, deep space) an air cell at the child's height; null = no floor or no room (water, rock, a wall).
+ */
+export function probeColumn(getBlock: (x: number, y: number, z: number) => number, x: number, z: number, aroundY: number): SpawnSpot | null {
+  const band = getVerticalBandAtY(aroundY).id;
+  const biome = naturalBiome(x, z);
+  const solid = (y: number): boolean => collideHeight(getBlock(x, y, z)) > 0;
+  const air = (y: number): boolean => !solid(y) && getBlock(x, y, z) === 0;
+  if (band === 'sky_island' || band === 'space_station' || band === 'deep_space') {
+    const y = Math.floor(aroundY) + 1;
+    return air(y) && air(y + 1) ? { x, y, z, biome: 'meadow', cave: false, openSky: true } : null;
+  }
+  for (let y = Math.floor(aroundY) + 8; y >= Math.floor(aroundY) - 12; y--) {
+    if (!solid(y)) continue;
+    const fy = y + collideHeight(getBlock(x, y, z));
+    if (!air(y + 1) || !air(y + 2)) return null;
+    let open = true;
+    for (let u = y + 3; u <= y + 12 && open; u++) if (solid(u)) open = false;
+    return { x, y: fy, z, biome, cave: isCaveCell(x, y + 1, z), openSky: open };
+  }
+  return null;
+}
+
+/** The town map (288 m square, the sectors and the minimap) keeps enemies out: they live on the open land around it. */
+export const inTownMap = (x: number, z: number): boolean => x >= 0 && z >= 0 && x < TUNING.world.sizeX && z < TUNING.world.sizeZ;
 
 export { planSpawns };

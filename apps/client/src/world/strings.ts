@@ -64,6 +64,11 @@ const WORLD_STRINGS_KO = {
   hurt: '아야! 맞았어요',
   knockedOut: '쓰러졌어요! 광장에서 다시 일어나요',
   defeated: '쓰러졌어요! 병원에서 깨어났어요. 잠깐 어지러워요',
+  heatWarn: '너무 뜨거워요! 방열복이 있어야 오래 있을 수 있어요',
+  vacuumWarn: '여기는 공기가 없어요! 우주복이 있어야 해요',
+  heatRescue: '너무 뜨거워서 병원으로 옮겨졌어요',
+  airlockRescue: '숨쉬기 어려워 정거장 에어록으로 돌아왔어요',
+  ladderHint: '사다리: 점프로 올라가고, 움직이면 내려가요',
   hospitalFee: (n: number): string => `치료비 ${n}코인`,
   attack: '공격',
   skillBtn: '말하기 기술',
@@ -203,6 +208,11 @@ const WORLD_STRINGS_EN: typeof WORLD_STRINGS_KO = {
   hurt: 'Ouch! You got hit',
   knockedOut: 'Knocked out! You get up again at the square',
   defeated: 'You fell! You woke up at the hospital. A little dizzy',
+  heatWarn: 'It is too hot! You need a heat suit to stay',
+  vacuumWarn: 'There is no air here! You need a space suit',
+  heatRescue: 'Too hot! You were carried to the hospital',
+  airlockRescue: 'Hard to breathe! You are back in the station airlock',
+  ladderHint: 'Ladder: jump to climb up, move to climb down',
   hospitalFee: (n: number): string => `Hospital: ${n} coins`,
   attack: 'Hit',
   skillBtn: 'Say a skill',
@@ -468,7 +478,9 @@ const PLACE_NAMES_KO_SRC = {
   snowfield: '눈 땅',
   lakeside: '호숫가',
   old_cabin: '낡은 오두막',
-  old_mine: '낡은 광산'
+  old_mine: '낡은 광산',
+  dungeon: '지하 던전',
+  sky_elevator: '하늘 엘리베이터'
 };
 export const PLACE_NAMES_EN: Record<keyof typeof PLACE_NAMES_KO_SRC, string> = {
   open_land: 'Open Land',
@@ -476,7 +488,9 @@ export const PLACE_NAMES_EN: Record<keyof typeof PLACE_NAMES_KO_SRC, string> = {
   snowfield: 'Snowfield',
   lakeside: 'Lakeside',
   old_cabin: 'Old Cabin',
-  old_mine: 'Old Mine'
+  old_mine: 'Old Mine',
+  dungeon: 'Dungeon',
+  sky_elevator: 'Sky Elevator'
 };
 export const PLACE_NAMES_KO: Record<keyof typeof PLACE_NAMES_KO_SRC, string> = biTable(PLACE_NAMES_EN, PLACE_NAMES_KO_SRC);
 export type OpenPlace = keyof typeof PLACE_NAMES_KO_SRC;

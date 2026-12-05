@@ -219,3 +219,107 @@ describe('what each band holds', () => {
     }
   });
 });
+
+describe('what the bands ask of the child (docs/03 D1)', () => {
+  it('heat below -150, no air from 300 m up outside the hull, air inside the hull and the docking tube, nothing on the ground', async () => {
+    const { bandHazard, bandPressurized, hazardLimitSec, exposureStep, HAZARD_SUIT, AIRLOCK } = await import('../index.js');
+    expect(bandHazard(144, 4, 144)).toBeNull();
+    expect(bandHazard(144, -60, 144)).toBeNull(); // the mine is cool
+    expect(bandHazard(EX, ELEVATOR.stops[0].y, EZ)).toBe('heat');
+    expect(bandHazard(EX, 120, EZ)).toBeNull(); // the sky island has air
+    expect(bandHazard(EX + 5, 400, EZ)).toBe('vacuum'); // the dock outside the hull
+    expect(bandHazard(EX + 45, 401, EZ + 6)).toBeNull(); // the hull's inside
+    expect(bandHazard(EX + 20, 400, EZ)).toBeNull(); // the tube
+    expect(bandHazard(EX + 60, 700, EZ - 50)).toBe('vacuum');
+    expect(bandPressurized(AIRLOCK.x, AIRLOCK.y + 1, AIRLOCK.z)).toBe(true);
+    expect(solid(Math.floor(AIRLOCK.x), AIRLOCK.y - 1, Math.floor(AIRLOCK.z))).toBe(true);
+    expect(HAZARD_SUIT).toEqual({ heat: 'heat_suit', vacuum: 'space_suit' });
+    // the docs rates: 60 s of heat, 30 s without air
+    expect(hazardLimitSec('heat')).toBeCloseTo(60);
+    expect(hazardLimitSec('vacuum')).toBeCloseTo(30);
+    // the clock fills without the suit, empties with it or away from the hazard
+    expect(exposureStep(10, 'heat', false, 5)).toBe(15);
+    expect(exposureStep(10, 'heat', true, 1)).toBe(5);
+    expect(exposureStep(3, null, false, 1)).toBe(0);
+  });
+});
+
+describe('the dungeon (docs/03 D9, R3227)', () => {
+  const dungeons = async () => {
+    const { structuresNear, DUNGEON } = await import('../index.js');
+    const found: ReturnType<typeof structuresNear> = [];
+    for (let gx = -6; gx < 14 && found.length < 6; gx++) for (let gz = -6; gz < 14 && found.length < 6; gz++) for (const s of structuresNear(gx * 192, gx * 192 + 191, gz * 192, gz * 192 + 191)) if (s.kind === 'dungeon' && !found.some((f) => f.id === s.id)) found.push(s);
+    return { found, DUNGEON };
+  };
+
+  it('about half the open land has one, none by the town, each with dry ground at its gate', async () => {
+    const { found } = await dungeons();
+    expect(found.length).toBeGreaterThanOrEqual(6);
+    for (const s of found) {
+      expect(s.gy).toBeGreaterThan(WATER_LEVEL);
+      expect(Math.max(Math.abs(s.x - 144), Math.abs(s.z - 144))).toBeGreaterThan(100);
+    }
+  });
+
+  it('is a stair down, three rooms and the corridors between them, all of it standing room, rock around, a chest at the end', async () => {
+    const { found, DUNGEON } = await dungeons();
+    const { lootChestAt, lootChestCell } = await import('../index.js');
+    for (const s of found.slice(0, 4)) {
+      const yr = s.gy - DUNGEON.depth;
+      expect(yr, 'the rooms are in the mine band').toBeLessThan(-9);
+      // the stair: floor of brick and 3 cells of air, one step down a metre
+      for (let d = 0; d < DUNGEON.stairs; d++) {
+        expect(naturalBlock(s.x + d, s.gy - d, s.z), `${s.id} stair floor ${d}`).toBe(70);
+        for (let h = 1; h <= 3; h++) expect(naturalBlock(s.x + d, s.gy - d + h, s.z), `${s.id} stair air ${d}+${h}`).toBe(AIR === 0 ? 0 : 0);
+      }
+      // the way along the middle of the rooms and corridors: floor under, two cells of air over
+      for (let d = DUNGEON.stairs; d <= DUNGEON.rooms[2].d1; d++) {
+        expect(solid(s.x + d, yr, s.z), `${s.id} floor ${d}`).toBe(true);
+        expect(openCell(s.x + d, yr + 1, s.z) || naturalBlock(s.x + d, yr + 1, s.z) === 63 || naturalBlock(s.x + d, yr + 1, s.z) === 70, `${s.id} air1 ${d}`).toBe(true);
+        expect(openCell(s.x + d, yr + 2, s.z), `${s.id} air2 ${d}`).toBe(true);
+      }
+      // the chest, whose server-side loot holds a weapon the shop sells (or ore only), once per child
+      const c = lootChestCell(s);
+      expect(naturalBlock(c.x, c.y, c.z)).toBe(63);
+      const loot = lootChestAt(c.x, c.y, c.z)!;
+      expect(loot.kind).toBe('dungeon');
+      expect(loot.blocks.length).toBeGreaterThanOrEqual(4);
+      expect(['iron_sword', 'bow', 'wand', 'diamond_sword', 'slingshot', 'wood_sword']).toContain(loot.item);
+    }
+  });
+
+  it('chunks made by the world equal the cells nobody made, over the whole dungeon', async () => {
+    const { found, DUNGEON } = await dungeons();
+    const s = found[0]!;
+    const same = (cx: number, cy: number, cz: number): number => {
+      const ch = new CubicChunk(cx, cy, cz);
+      fillNaturalChunk(ch);
+      let bad = 0;
+      for (let ly = 0; ly < 16; ly++) for (let lz = 0; lz < 16; lz++) for (let lx = 0; lx < 16; lx++) if (ch.getVoxel(lx, ly, lz) !== naturalBlock(cx * 16 + lx, cy * 16 + ly, cz * 16 + lz)) bad++;
+      return bad;
+    };
+    for (let cx = Math.floor((s.x - 1) / 16); cx <= Math.floor((s.x + DUNGEON.len) / 16); cx++) for (let cy = Math.floor((s.gy - 22) / 16); cy <= Math.floor((s.gy + 5) / 16); cy++) for (let cz = Math.floor((s.z - 6) / 16); cz <= Math.floor((s.z + 6) / 16); cz++) expect(same(cx, cy, cz), `chunk ${cx},${cy},${cz}`).toBe(0);
+  });
+
+  it('the rooms count as cave for the spawn rules and have guards by biome; the stair does not', async () => {
+    const { found, DUNGEON } = await dungeons();
+    const { dungeonRoomAt, dungeonGuards, dungeonGuardSpots } = await import('../index.js');
+    const s = found[0]!;
+    const yr = s.gy - DUNGEON.depth;
+    expect(dungeonRoomAt(s.x + 47, yr + 1, s.z)?.id).toBe(s.id);
+    expect(dungeonRoomAt(s.x + 5, s.gy - 5 + 1, s.z)).toBeNull();
+    expect(dungeonRoomAt(s.x + 47, yr + 1, s.z + 20)).toBeNull();
+    expect(dungeonGuardSpots(s)).toHaveLength(2);
+    const g = dungeonGuards(s, 7, () => 0);
+    expect(g.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(g.map((x) => x.kind)).size).toBe(1);
+    expect(['bat', 'scorpion', 'ice_golem']).toContain(g[0]!.kind);
+    expect(new Set(g.map((x) => x.id)).size).toBe(g.length);
+    // no more once the room holds its guards
+    expect(dungeonGuards(s, 7, () => 3)).toEqual([]);
+    for (const sp of g) {
+      expect(openCell(Math.floor(sp.x), sp.y, Math.floor(sp.z)), `${sp.id} stands in air`).toBe(true);
+      expect(solid(Math.floor(sp.x), sp.y - 1, Math.floor(sp.z))).toBe(true);
+    }
+  });
+});

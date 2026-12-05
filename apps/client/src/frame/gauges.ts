@@ -17,7 +17,7 @@
  * back from a lesson slower than they left. Values live on the device (`lcw.gauges`), not on the server: they carry
  * no money and no learning record.
  */
-import { TUNING } from '@lcw/sim-core';
+import { TUNING, exposureStep, hazardLimitSec } from '@lcw/sim-core';
 import { shopItem } from '@lcw/content';
 
 export interface GaugeState {
@@ -36,8 +36,29 @@ export interface Climate {
   cold: 0 | 1 | 2;
   fire: boolean;
   roof: boolean;
+  /** R3227 (docs/03 D1, bands.ts): what the place asks of the child without its suit; `suited` = the right suit is on */
+  hazard?: 'heat' | 'vacuum' | null;
+  suited?: boolean;
 }
 export const NO_CLIMATE: Climate = { cold: 0, fire: false, roof: false };
+
+/**
+ * R3227 the exposure clock of the bands (docs/03 D1: heat in the deep core 60 s, no air above the hull 30 s, without the
+ * suit): it fills while the hazard is on and the suit is off, drains away from it; at half and four fifths the child is
+ * warned, at the limit it is carried back (heat: the hospital square, no air: the station's airlock; nothing is lost).
+ */
+export interface HazardClock {
+  exposure: number;
+  warned: 0 | 1 | 2;
+}
+export function stepHazard(h: HazardClock, c: Climate, dt: number): { clock: HazardClock; warn: 'heat' | 'vacuum' | null; rescue: 'heat' | 'vacuum' | null } {
+  const exposure = exposureStep(h.exposure, c.hazard ?? null, !!c.suited, dt);
+  if (!c.hazard || c.suited) return { clock: { exposure, warned: exposure === 0 ? 0 : h.warned }, warn: null, rescue: null };
+  const lim = hazardLimitSec(c.hazard);
+  if (exposure >= lim) return { clock: { exposure: 0, warned: 0 }, warn: null, rescue: c.hazard };
+  const level: 0 | 1 | 2 = exposure >= lim * 0.8 ? 2 : exposure >= lim * 0.5 ? 1 : 0;
+  return { clock: { exposure, warned: level > h.warned ? level : h.warned }, warn: level > h.warned ? c.hazard : null, rescue: null };
+}
 
 export type GaugeKind = 'food' | 'drink';
 

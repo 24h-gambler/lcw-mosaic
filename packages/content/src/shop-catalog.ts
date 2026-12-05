@@ -151,6 +151,9 @@ export const SHOP_CATALOG: readonly ShopItemDef[] = [
   W('cap_blue', 'cap', 'blue', '파란 야구모자', '🧢', 50, 'Head_Socket'),
   W('sunglasses', 'sunglasses', 'cool', '멋진 선글라스', '🕶️', 80, 'Head_Socket', 'some'),
   W('crown_gold', 'crown', 'gold', '금 왕관', '👑', 300, 'Head_Socket'),
+  // R3227 the suits of the bands (docs/03 D2 table, D1 gauges): heat 방열복 2,500 for the deep core, space 우주복 3,500 above the station's hull
+  W('heat_suit', 'heat suit', 'cool', '방열복', '🧯', 2500, 'Body_Socket'),
+  W('space_suit', 'space suit', 'shiny', '우주복', '🧑‍🚀', 3500, 'Body_Socket'),
   W('hoodie_green', 'hoodie', 'green', '초록 후드티', '🧥', 120, 'Body_Socket'),
   W('shirt_striped', 'shirt', 'striped', '줄무늬 셔츠', '👕', 90, 'Body_Socket'),
   W('dress_pink', 'dress', 'pink', '분홍 원피스', '👗', 120, 'Body_Socket'),

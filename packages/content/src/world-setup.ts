@@ -8,7 +8,7 @@
  */
 
 export type WorldSeason = 'spring' | 'summer' | 'autumn' | 'winter';
-export type WorldTime = 'morning' | 'noon' | 'sunset' | 'daynight';
+export type WorldTime = 'morning' | 'noon' | 'sunset' | 'night' | 'daynight';
 export type WorldBuddy = 'puppy' | 'kitten' | 'bunny' | 'chick';
 
 export interface WorldSetupChoice {
@@ -45,6 +45,8 @@ export const WORLD_TIMES: readonly WorldSetupOption<WorldTime>[] = [
   { id: 'morning', emoji: '🌅', labelKo: '아침', hintKo: '해가 막 떴어요', labelEn: 'Morning', hintEn: 'The sun is up' },
   { id: 'noon', emoji: '🌞', labelKo: '한낮', hintKo: '하늘이 파래요', labelEn: 'Noon', hintEn: 'The sky is blue' },
   { id: 'sunset', emoji: '🌇', labelKo: '노을', hintKo: '하늘이 주황빛이에요', labelEn: 'Sunset', hintEn: 'The sky is orange' },
+  // R3227: a night that stays — slimes walk the open meadow at night (docs/03 D9), and a child who wants to meet them picks it
+  { id: 'night', emoji: '🌙', labelKo: '밤', hintKo: '별이 가득해요', labelEn: 'Night', hintEn: 'Stars everywhere' },
   // R2904① (Dan R2904 "낮·밤"): the sky turns — morning to a starry night and back (24 minutes a day, client sky.ts)
   { id: 'daynight', emoji: '🌗', labelKo: '낮과 밤', hintKo: '해가 지면 별이 떠요', labelEn: 'Day and night', hintEn: 'Stars come out at night' }
 ];
@@ -57,12 +59,12 @@ export const WORLD_BUDDIES: readonly WorldSetupOption<WorldBuddy>[] = [
 ];
 
 /**
- * Hour of the sky for each time of day. The three fixed ones never go to night; `daynight` starts in the morning and
+ * Hour of the sky for each time of day. The fixed ones (but `night`, which stays dark) never go to night; `daynight` starts in the morning and
  * then flows (WORLD_TIME_FLOWS), so night comes only to a child who chose it. A lesson keeps the town's fixed day.
  */
-export const WORLD_TIME_HOUR: Readonly<Record<WorldTime, number>> = { morning: 8, noon: 12.5, sunset: 18, daynight: 8 };
+export const WORLD_TIME_HOUR: Readonly<Record<WorldTime, number>> = { morning: 8, noon: 12.5, sunset: 18, night: 22, daynight: 8 };
 /** R2904①: the times of day whose sky keeps turning. */
-export const WORLD_TIME_FLOWS: Readonly<Record<WorldTime, boolean>> = { morning: false, noon: false, sunset: false, daynight: true };
+export const WORLD_TIME_FLOWS: Readonly<Record<WorldTime, boolean>> = { morning: false, noon: false, sunset: false, night: false, daynight: true };
 
 export const WORLD_NAME_MAX = 12;
 

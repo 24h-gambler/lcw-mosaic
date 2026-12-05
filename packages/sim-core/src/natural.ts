@@ -391,7 +391,7 @@ function treesNear(x0: number, x1: number, z0: number, z1: number): Tree[] {
 // ---- R2904① structures found while exploring (Dan R2904 "세계 탐방"): an abandoned cabin and an old mine shaft, each
 // with a loot chest (lootChestAt; the server's /v1/world/loot opens it once per child). Two stand just outside the
 // town for the first walk (east cabin, north mine); past them about one per 128 x 128 m cell of the open land.
-export type StructureKind = 'cabin' | 'mine';
+export type StructureKind = 'cabin' | 'mine' | 'dungeon';
 export interface Structure {
   id: string;
   kind: StructureKind;
@@ -413,7 +413,19 @@ export interface Structure {
 export const MINE_RUN = 32;
 const STRUCT_GRID = 128;
 
+/**
+ * R3227 the dungeon (docs/03 D9 던전; F10.3.B2): a stair down from a brick gate on the open land to three rooms in the mine
+ * band, joined by corridors — enemies of the band's table wait in the second and third room, the third holds a chest with
+ * a weapon, ore and a torch. d = metres east of the gate, e = metres across; rooms' floor `yr` = gate ground - 28 (always inside the mine band, y < -9, as the table's enemies need).
+ */
+export const DUNGEON = { stairs: 28, depth: 28, rooms: [{ d0: 29, d1: 37, hw: 4 }, { d0: 43, d1: 51, hw: 4 }, { d0: 57, d1: 67, hw: 5 }] as const, len: 70, chestD: 65 };
+const DUNGEON_GRID = 192;
+
 function makeStructure(id: string, kind: StructureKind, x: number, z: number): Structure {
+  if (kind === 'dungeon') {
+    const gy = columnOf(x, z).h;
+    return { id, kind, x, z, gy, x0: x - 1, x1: x + DUNGEON.len, z0: z - 6, z1: z + 6, y0: gy - DUNGEON.depth - 2, y1: gy + 5 };
+  }
   if (kind === 'cabin') {
     const gy = columnOf(x + 3, z + 3).h;
     return { id, kind, x, z, gy, x0: x, x1: x + 6, z0: z, z1: z + 6, y0: gy - 3, y1: gy + 10 };
@@ -451,6 +463,27 @@ function gridStructure(gx: number, gz: number): Structure | null {
   return s;
 }
 
+const dungeonCache = new Map<number, Structure | null>();
+/** The dungeon of a 192 m cell of the open land, if the cell has one (about half do, none near the town). */
+function gridDungeon(gx: number, gz: number): Structure | null {
+  const key = gx * 65536 + gz;
+  const hit = dungeonCache.get(key);
+  if (hit !== undefined) return hit;
+  if (dungeonCache.size > 4096) dungeonCache.clear();
+  let s: Structure | null = null;
+  if (hash2(51, gx, gz) < 0.5) {
+    const x = gx * DUNGEON_GRID + 16 + Math.floor(hash2(52, gx, gz) * 100);
+    const z = gz * DUNGEON_GRID + 16 + Math.floor(hash2(53, gx, gz) * 150);
+    const c = makeStructure(`dungeon:${gx}:${gz}`, 'dungeon', x, z);
+    const near = c.x1 >= BOX_MIN - 40 && c.x0 <= BOX_MAX + 40 && c.z1 >= BOX_MIN - 40 && c.z0 <= BOX_MAX + 40;
+    const out = c.x0 < TUNING.world.openMin + 8 || c.x1 >= TUNING.world.openMax - 8 || c.z0 < TUNING.world.openMin + 8 || c.z1 >= TUNING.world.openMax - 8;
+    const col = columnOf(x, z);
+    if (!near && !out && c.gy <= 18 && c.gy >= WATER_LEVEL + 1 && !col.shore && !col.lake) s = c;
+  }
+  dungeonCache.set(key, s);
+  return s;
+}
+
 /** The structures whose box reaches the columns x0..x1, z0..z1 (inclusive). */
 export function structuresNear(x0: number, x1: number, z0: number, z1: number): Structure[] {
   const out: Structure[] = [];
@@ -465,6 +498,13 @@ export function structuresNear(x0: number, x1: number, z0: number, z1: number): 
       if (s && s.x1 >= x0 && s.x0 <= x1 && s.z1 >= z0 && s.z0 <= z1) out.push(s);
     }
   }
+  // R3227 dungeons (a coarser grid; their boxes are 62 m long)
+  for (let gz = Math.floor((z0 - 8) / DUNGEON_GRID); gz <= Math.floor((z1 + 8) / DUNGEON_GRID); gz++) {
+    for (let gx = Math.floor((x0 - DUNGEON.len - 2) / DUNGEON_GRID); gx <= Math.floor((x1 + 2) / DUNGEON_GRID); gx++) {
+      const s = gridDungeon(gx, gz);
+      if (s && s.x1 >= x0 && s.x0 <= x1 && s.z1 >= z0 && s.z0 <= z1) out.push(s);
+    }
+  }
   return out;
 }
 
@@ -475,6 +515,7 @@ export function structureAt(x: number, z: number): Structure | null {
 
 /** The cell of a structure's loot chest. */
 export function lootChestCell(s: Structure): { x: number; y: number; z: number } {
+  if (s.kind === 'dungeon') return { x: s.x + DUNGEON.chestD, y: s.gy - DUNGEON.depth + 1, z: s.z };
   return s.kind === 'cabin' ? { x: s.x + 5, y: s.gy + 1, z: s.z + 5 } : { x: s.x + MINE_RUN + 6, y: s.gy - MINE_RUN / 2 + 1, z: s.z + 2 };
 }
 
@@ -487,6 +528,7 @@ export function lootChestCell(s: Structure): { x: number; y: number; z: number }
  */
 function structureCell(s: Structure, x: number, y: number, z: number, col: NaturalColumn): number {
   if (x < s.x0 || x > s.x1 || z < s.z0 || z > s.z1 || y < s.y0 || y > s.y1) return -1;
+  if (s.kind === 'dungeon') return dungeonCell(s, x, y, z);
   if (s.kind === 'cabin') {
     const fx = x - s.x;
     const fz = z - s.z;
@@ -568,6 +610,61 @@ function structureCell(s: Structure, x: number, y: number, z: number, col: Natur
   return -1;
 }
 
+const STONE_BRICK = 70;
+/** The lantern of the gate (town.ts BK.lantern 27). */
+const LANTERN = 27;
+/** What a dungeon puts at a cell (AIR included), or -1 where the rock stays. */
+function dungeonCell(s: Structure, x: number, y: number, z: number): number {
+  const d = x - s.x;
+  const e = z - s.z;
+  const ae = Math.abs(e);
+  const yr = s.gy - DUNGEON.depth;
+  // the gate over the ground: two brick posts with a lantern on top, a lintel between
+  if (d >= -1 && d <= 0 && y > s.gy && y <= s.gy + 5) {
+    if (ae === 2 && d === 0) return y === s.gy + 5 ? LANTERN : STONE_BRICK;
+    if (ae <= 1 && d === 0) return y === s.gy + 4 ? STONE_BRICK : y > s.gy + 4 ? -1 : AIR;
+    return -1;
+  }
+  // the stair: one step down a metre, floor of brick, three cells of air, brick lining, a torch every fifth step
+  if (d >= 0 && d < DUNGEON.stairs) {
+    const yf = s.gy - d;
+    if (ae > 2 || y < yf || y > yf + 4) return -1;
+    if (ae === 2) return STONE_BRICK;
+    if (y === yf) return STONE_BRICK;
+    if (y === yf + 4) return d > 1 ? STONE_BRICK : -1;
+    if (ae === 1 && y === yf + 2 && d % 5 === 2) return TORCH;
+    return AIR;
+  }
+  // rooms and the corridors between them
+  const rooms = DUNGEON.rooms;
+  let inRoom = -1;
+  for (let i = 0; i < rooms.length; i++) if (d >= rooms[i]!.d0 - 1 && d <= rooms[i]!.d1 + 1 && ae <= rooms[i]!.hw + 1) inRoom = i;
+  const inCorr = !(inRoom >= 0) && ae <= 2 && d >= DUNGEON.stairs - 1 && d <= rooms[2]!.d0;
+  if (inRoom < 0 && !inCorr) return -1;
+  if (y < yr || y > yr + 5) return -1;
+  const hw = inRoom >= 0 ? rooms[inRoom]!.hw : 1;
+  const d0 = inRoom >= 0 ? rooms[inRoom]!.d0 : -1e9;
+  const d1 = inRoom >= 0 ? rooms[inRoom]!.d1 : 1e9;
+  const inside = inRoom >= 0 ? d >= d0 && d <= d1 && ae <= hw : ae <= 1;
+  if (!inside) {
+    // the wall may be open where a corridor or the stair arrives
+    if (inRoom >= 0 && ae <= 1 && (d === d0 - 1 || d === d1 + 1) && y > yr && y < yr + 4) return AIR;
+    return STONE_BRICK;
+  }
+  if (y === yr) return STONE_BRICK;
+  if (y === yr + 5 || (inRoom < 0 && y === yr + 4)) return STONE_BRICK;
+  if (inRoom >= 0 && y >= yr + 5) return STONE_BRICK;
+  if (inRoom < 0 && y === yr + 1 && ae === 1 && d % 6 === 2) return TORCH;
+  if (inRoom >= 0 && y === yr + 1) {
+    if (inRoom === 2 && d === DUNGEON.chestD && e === 0) return CHEST;
+    if (inRoom === 2 && ((d === d0 + 1 && ae === hw - 1) || (d === d1 - 1 && ae === hw - 1))) return CRATE;
+    if ((d === d0 + 1 || d === d1 - 1) && ae === hw) return TORCH;
+    if (inRoom === 1 && (d === d0 + 4 || d === d0 + 5) && ae === 2) return STONE_BRICK;
+  }
+  if (inRoom >= 0 && y === yr + 2 && inRoom === 1 && (d === d0 + 4 || d === d0 + 5) && ae === 2) return STONE_BRICK;
+  return y <= yr + 4 ? AIR : STONE_BRICK;
+}
+
 /** The structure cell at (x, y, z) if a structure decides it, or -1. */
 function structureBlock(x: number, y: number, z: number, col: () => NaturalColumn): number {
   for (const s of structuresNear(x, x, z, z)) {
@@ -598,6 +695,15 @@ function lootOf(s: Structure): LootChest {
   if (s.id === 'cabin-east') return { ...base, item: 'pickaxe', blocks: [[COAL_ORE, 3], [TORCH, 4], [LOG, 4]] };
   if (s.id === 'mine-north') return { ...base, item: null, blocks: [[IRON_ORE, 4], [COAL_ORE, 6], [GOLD_ORE, 1], [TORCH, 6]] };
   const r = (k: number): number => hash2(100 + k, s.x, s.z);
+  if (s.kind === 'dungeon') {
+    // the dungeon's chest: iron and gold for sure, a ruby or a diamond sometimes, and a weapon the child may not have bought yet
+    const blocks: Array<[number, number]> = [[IRON_ORE, 4 + Math.floor(r(1) * 4)], [GOLD_ORE, 2 + Math.floor(r(2) * 3)], [COAL_ORE, 4], [TORCH, 6]];
+    if (r(3) < 0.5) blocks.push([RUBY_ORE, 1 + Math.floor(r(4) * 2)]);
+    if (r(5) < 0.3) blocks.push([DIAMOND_ORE, 1 + Math.floor(r(6) * 2)]);
+    const w = r(7);
+    const item = w < 0.3 ? 'iron_sword' : w < 0.55 ? 'bow' : w < 0.7 ? 'wand' : w < 0.78 ? 'diamond_sword' : w < 0.9 ? 'slingshot' : 'wood_sword';
+    return { ...base, item, blocks };
+  }
   const blocks: Array<[number, number]> = [];
   if (s.kind === 'cabin') {
     blocks.push([LOG, 2 + Math.floor(r(1) * 4)], [TORCH, 2 + Math.floor(r(2) * 4)], [COAL_ORE, 1 + Math.floor(r(3) * 3)]);
@@ -783,4 +889,22 @@ export function naturalSurfaceChunkRange(cx: number, cz: number): [number, numbe
     hi = Math.max(hi, Math.floor(s.y1 / S));
   }
   return [lo, hi];
+}
+
+
+/** The dungeon whose rooms or corridors (not the stair) hold this cell's air, or null: the spawn rules treat it as cave. */
+export function dungeonRoomAt(x: number, y: number, z: number): Structure | null {
+  for (const s of structuresNear(x, x, z, z)) {
+    if (s.kind !== 'dungeon') continue;
+    const d = x - s.x;
+    const yr = s.gy - DUNGEON.depth;
+    if (d >= DUNGEON.stairs && y > yr && y <= yr + 4 && naturalBlock(x, y, z) === 0) return s;
+  }
+  return null;
+}
+
+/** The centres of a dungeon's second and third room at floor height (where its guards stand). */
+export function dungeonGuardSpots(s: Structure): Array<{ x: number; y: number; z: number; room: number }> {
+  const yr = s.gy - DUNGEON.depth;
+  return [1, 2].map((i) => ({ x: s.x + Math.floor((DUNGEON.rooms[i]!.d0 + DUNGEON.rooms[i]!.d1) / 2), y: yr + 1, z: s.z, room: i }));
 }

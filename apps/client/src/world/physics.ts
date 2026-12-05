@@ -63,6 +63,10 @@ export interface Body {
   stepOffset: number;
   /** R3227: the body is on a ladder this step (climbing is not a fall: the engine does not count it as one) */
   onLadder?: boolean;
+  /** R3227: the feet y of the last step on the ground, the highest y since, and how high the last stay in the air went — kept every physics step (1/120 s), not every frame */
+  baseY?: number;
+  peakY?: number;
+  lastRise?: number;
 }
 
 export interface MoveIntent {
@@ -141,6 +145,7 @@ export function stepBody(
 }
 
 function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, pushers: readonly Pusher[], stepMax: number): boolean {
+  const airBefore = !body.onGround;
   const speed = intent.run ? TUNING.world.sprintSpeedMps : TUNING.world.walkSpeedMps;
   const len = Math.hypot(intent.dx, intent.dz);
   const tx = len > 1 ? (intent.dx / len) * speed : intent.dx * speed;
@@ -223,6 +228,12 @@ function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, 
     }
   }
 
+  // the top of a jump, from the small steps: a slow device draws a frame every 0.2 s and misses the apex of a 0.6 s jump
+  if (body.onGround) {
+    if (airBefore) body.lastRise = (body.peakY ?? body.y) - (body.baseY ?? body.y);
+    body.baseY = body.y;
+    body.peakY = body.y;
+  } else body.peakY = Math.max(body.peakY ?? body.y, body.y);
   body.stepOffset *= Math.exp(-12 * dt);
   if (Math.abs(body.stepOffset) < 1e-3) body.stepOffset = 0;
   // Fell out of the world (under the bedrock floor: R2861① the ground goes on down to yMin): put back on top.

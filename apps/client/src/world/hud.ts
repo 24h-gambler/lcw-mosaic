@@ -159,6 +159,8 @@ function css(): string {
 .lw-btn:active,.lw-btn.down{box-shadow:${S.shadowPressed};transform:translate(3px,3px)}
 .lw-btn.talk{height:${S.micButtonPx}px;min-width:${S.micButtonPx * 1.6}px;background:${C['brand-d']};color:${C['paper-0']};font-size:calc(${T.scale['body-l'].sizePx}px * var(--lcw-hs,1));display:none}
 .lw-btn.talk.on{display:flex}
+/* R3227 (measured on a 360 x 640 phone, 12-06): the build buttons are later in the page than the touch layer and painted over the talk button, so the child could not press it; the walk and talk buttons stay on top */
+.lw-btn.talk,.lw-btn.jump,.lw-btn.combat{z-index:7}
 .lw-btn.combat{display:none}
 .lw-btn.combat.on{display:flex}
 .lw-dir{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity 800ms}

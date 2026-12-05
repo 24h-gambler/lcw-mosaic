@@ -4,7 +4,7 @@
  * numbers are sim-core combat.ts / TUNING.combat; this file is the screen side: meshes, movement, projectiles.
  */
 import * as THREE from 'three';
-import { TUNING, getVerticalBandAtY, isCaveCell, naturalBiome, planSpawns, type PlannedSpawn, type EnemyKind, type SpawnSpot } from '@lcw/sim-core';
+import { TUNING, dungeonRoomAt, getVerticalBandAtY, isCaveCell, naturalBiome, planSpawns, type PlannedSpawn, type EnemyKind, type SpawnSpot } from '@lcw/sim-core';
 import { collideHeight } from './blocks.js';
 
 type Def = (typeof TUNING.combat.enemies)[string];
@@ -390,7 +390,7 @@ export function probeColumn(getBlock: (x: number, y: number, z: number) => numbe
     if (!air(y + 1) || !air(y + 2)) return null;
     let open = true;
     for (let u = y + 3; u <= y + 12 && open; u++) if (solid(u)) open = false;
-    return { x, y: fy, z, biome, cave: isCaveCell(x, y + 1, z), openSky: open };
+    return { x, y: fy, z, biome, cave: isCaveCell(x, y + 1, z) || dungeonRoomAt(x, y + 1, z) !== null, openSky: open };
   }
   return null;
 }

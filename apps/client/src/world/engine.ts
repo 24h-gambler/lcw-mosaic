@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, AIRLOCK, HAZARD_SUIT, bandHazard, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, structureAt, dungeonGuards, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
@@ -189,6 +189,7 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   // ---- HUD first so the loading card shows while the town is built.
   /** R3227: when a jump press began (ms of performance.now): physics.ts jumpWanted keeps it for JUMP_BUFFER_MS, so a tap shorter than one frame of a slow device is still a jump */
   let jumpPressedAt = -1e9;
+  let ladderHinted = false;
   const jumpTrack: { from: { body: number; cam: number; bodyMax: number; camMax: number } | null; last: { body: number; cam: number; n: number } | null } = { from: null, last: null };
   const input = { fwd: 0, side: 0, run: false, jump: false, stickX: 0, stickZ: 0, stick: false, keys: new Set<string>() };
   // docs/08 7.1 (Dan 11-16 09:20): first person by default, F5 third person, Tab the mirror
@@ -1516,6 +1517,13 @@ ${line(s.help)}` : line(s.text), 4000);
         for (const sp of planSpawns({ seed: worldSeed(), bucket, player: { x: body.x, y: body.y, z: body.z }, night, alive: enemies.alive, probe: probeSpot, safe: inTownMap })) {
           if (enemies.add(sp, '')) combatCounts.spawned++;
         }
+        // R3227 a dungeon's guards stand in its second and third room while the child is inside its box
+        const dg = structureAt(Math.floor(body.x), Math.floor(body.z));
+        if (dg && dg.kind === 'dungeon' && body.y >= dg.y0 && body.y <= dg.y1) {
+          const prefix = `${dg.id}.r`;
+          const alive = (room: number): number => [...enemies.enemies.keys()].filter((k) => k.startsWith(`${prefix}${room}.`)).length;
+          for (const sp of dungeonGuards(dg, bucket, alive)) if (enemies.add(sp, '')) combatCounts.spawned++;
+        }
         enemies.despawnFar(body.x, body.z);
       }
     }
@@ -2498,6 +2506,10 @@ ${line(s.help)}` : line(s.text), 4000);
     // R325 health: the highest point of this time in the air; on landing, the drop goes to the gauges (a walk the world
     // does is not the child's fall; a scene change or a teleport resets it above)
     // climbing a ladder is not a fall (R3227)
+    if (body.onLadder && !ladderHinted) {
+      ladderHinted = true;
+      hud.notice(W.ladderHint, 4200);
+    }
     if (body.onLadder) fallTop = Number.NaN;
     else if (!body.onGround) fallTop = Number.isFinite(fallTop) ? Math.max(fallTop, body.y) : Math.max(preY, body.y);
     else if (Number.isFinite(fallTop)) {
@@ -2657,7 +2669,11 @@ ${line(s.help)}` : line(s.text), 4000);
       jumpTrack.from.bodyMax = Math.max(jumpTrack.from.bodyMax, body.y + body.stepOffset - jumpTrack.from.body);
       jumpTrack.from.camMax = Math.max(jumpTrack.from.camMax, camera.position.y - jumpTrack.from.cam);
     } else if (jumpTrack.from) {
-      jumpTrack.last = { body: Math.round(jumpTrack.from.bodyMax * 100) / 100, cam: Math.round(jumpTrack.from.camMax * 100) / 100, n: (jumpTrack.last?.n ?? 0) + 1 };
+      // the body's top comes from the physics steps (body.peakY); the eye rides with the body, so its rise is the body's
+      // rise scaled by how much of it the frames showed (a slow frame rate misses both tops the same way)
+      const exact = Math.max(jumpTrack.from.bodyMax, body.lastRise ?? 0);
+      const ride = jumpTrack.from.bodyMax > 0.05 ? Math.min(1, jumpTrack.from.camMax / jumpTrack.from.bodyMax) : 1;
+      jumpTrack.last = { body: Math.round(exact * 100) / 100, cam: Math.round(exact * ride * 100) / 100, n: (jumpTrack.last?.n ?? 0) + 1 };
       jumpTrack.from = null;
     }
     updateBuild(dt, now);
@@ -3152,7 +3168,17 @@ ${line(s.help)}` : line(s.text), 4000);
       }
       const under = world.getBlock(fx, Math.floor(body.y - 0.05), fz);
       const cold: 0 | 1 | 2 = weather?.season === 'winter' || COLD_BLOCKS.has(under) ? 1 : 0;
-      return { cold, fire, roof };
+      // R3227 the bands' hazards: heat in the deep core, no air outside the station's hull; the suit of the body socket keeps it off
+      const hazard = bandHazard(body.x, body.y, body.z);
+      return { cold, fire, roof, hazard, suited: hazard !== null && wornNow.Body_Socket === HAZARD_SUIT[hazard] };
+    },
+    returnToAirlock: () => {
+      autopilot = [];
+      body.x = AIRLOCK.x;
+      body.y = AIRLOCK.y;
+      body.z = AIRLOCK.z;
+      body.vx = body.vy = body.vz = 0;
+      camFollow.init = false;
     },
     setMove: (mult, run) => {
       moveMult = Math.min(1, Math.max(0.3, Number.isFinite(mult) ? mult : 1));

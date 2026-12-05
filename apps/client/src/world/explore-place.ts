@@ -6,7 +6,7 @@
  * HUD names where the child stands from the same deterministic ground the world is drawn from: an old cabin or mine
  * when standing in one, a lakeside on a lake or its beach, the sand desert, the snowfield, or the open land.
  */
-import { naturalColumn, structureAt, TOWN_CENTER } from '@lcw/sim-core';
+import { ELEVATOR, naturalColumn, structureAt, TOWN_CENTER } from '@lcw/sim-core';
 import type { OpenPlace } from './strings.js';
 
 /** Past this (Chebyshev metres from the town centre) the child is out of the town's streets. */
@@ -20,8 +20,10 @@ export function openPlaceAt(x: number, z: number): OpenPlace | null {
   if (d <= TOWN_STREETS_M) return null;
   const xi = Math.floor(x);
   const zi = Math.floor(z);
+  // R3227 the sky elevator's foot (the glass shaft east of the town) and the dungeons of the open land
+  if (Math.abs(xi - ELEVATOR.x) <= 9 && Math.abs(zi - ELEVATOR.z) <= 9) return 'sky_elevator';
   const s = structureAt(xi, zi);
-  if (s) return s.kind === 'cabin' ? 'old_cabin' : 'old_mine';
+  if (s) return s.kind === 'cabin' ? 'old_cabin' : s.kind === 'dungeon' ? 'dungeon' : 'old_mine';
   const col = naturalColumn(xi, zi);
   if (col.lake || col.shore) return 'lakeside';
   if (col.biome === 'desert') return 'desert';

@@ -194,7 +194,9 @@ export interface WorldHandle {
   /** G01 gauges as icon rows right over the hotbar (R325); null hides them */
   setGauges?(g: GaugeView | null): void;
   /** where the child stands this second for the warmth gauge (cold, a fire near, a roof over the head; R325) */
-  climate?(): { cold: 0 | 1 | 2; fire: boolean; roof: boolean };
+  climate?(): { cold: 0 | 1 | 2; fire: boolean; roof: boolean; hazard?: 'heat' | 'vacuum' | null; suited?: boolean };
+  /** R3227: the rescue from no air above the station: back inside the hull (heat's rescue is the hospital square: goToScene('plaza')) */
+  returnToAirlock?(): void;
   /** R326 play fighting: someone in the room hit this child (the knock-back and the red edge are drawn already) */
   onHit?(cb: (from: string) => void): () => void;
   /** R326: a sip of water (a pond, a fountain): the gauges add thirst */

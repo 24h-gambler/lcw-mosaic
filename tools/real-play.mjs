@@ -39,7 +39,9 @@ if (!base || !out || !['pc', 'touch'].includes(view)) {
 }
 mkdirSync(out, { recursive: true });
 const touch = view === 'touch';
-const [W, H] = touch ? [390, 844] : [1440, 900];
+// LCW_REAL_PLAY_SIZE=520x340: a smaller screen for a machine that is short of memory (local runs); the nightly audit uses the real sizes
+const sizeEnv = /^(\d+)x(\d+)$/.exec(process.env.LCW_REAL_PLAY_SIZE ?? '');
+const [W, H] = sizeEnv ? [Number(sizeEnv[1]), Number(sizeEnv[2])] : touch ? [390, 844] : [1440, 900];
 
 // Stall watchdog: no progress line for LCW_REAL_PLAY_STALL_MIN (10) minutes -> say after which step and stop, so the
 // night audit keeps its time for the screens and knows where it stopped (11-18: a touch run sat 24 min with no line).
@@ -172,7 +174,14 @@ async function closeDlg() {
   }
 }
 
-/** Pass the start cards (language, name, intro, mic check) the way a child does: press the main button. */
+/**
+ * Pass the start cards (language, name, intro, mic check) the way a child does: press the main button.
+ * The title card of a child who has a world says `Go to <world>` (start/strings.ts continueWorld): while it is up the
+ * world is in its title mode (the camera circles the plaza and takes no input), so every look, click, E and jump the
+ * bot makes is dead. The nightly audit of 11-26 .. 12-05 never pressed it (its button list had no `Go to`): look 0 of
+ * 15, click 0/0, E 0/0, jump 0 m, errand 'offered' were all that one miss, not seven product faults (R3227, measured
+ * locally 12-06: with the card pressed look, jump and talk work). `titleUp()` tells the report if it is still there.
+ */
 async function passStart() {
   const clicked = [];
   const until = Date.now() + 90000;
@@ -186,7 +195,7 @@ async function passStart() {
     }
     const inp = page.locator('input[placeholder]').first();
     if ((await inp.count()) && (await inp.isVisible().catch(() => false)) && !(await inp.inputValue().catch(() => 'x'))) await inp.fill('Juno').catch(() => {});
-    const b = page.getByRole('button', { name: /^(Aa\s*)?English|Start|Let's go|Skip|^Make|Create|Next|^OK|Play|Go in|시작|들어가|다음|건너뛰|좋아/i }).first();
+    const b = page.getByRole('button', { name: /^(Aa\s*)?English|Start|Let's go|Skip|^Make|Create|Next|^OK|Play|Go in|^Go to (?!a friend)|시작|들어가|다음|건너뛰|좋아/i }).first();
     if ((await b.count()) && (await b.isVisible().catch(() => false))) {
       clicked.push(((await b.textContent()) ?? '').trim().slice(0, 24));
       await b.click().catch(() => {});
@@ -221,6 +230,8 @@ async function turn(px) {
     const cdp = await ctx.newCDPSession(page);
     const y = H * 0.4;
     const x0 = W * 0.75;
+    look.touchUnder = await page.evaluate(([x, yy]) => (document.elementFromPoint(x, yy)?.className ?? '').toString().slice(0, 60), [x0, y]);
+    look.paused = (await stats())?.interact?.paused ?? null;
     const steps = 8;
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: x0, y, id: 7 }] });
     for (let i = 1; i <= steps; i++) {
@@ -230,22 +241,47 @@ async function turn(px) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await cdp.detach();
   } else {
+    // R3227 (measured locally 12-06): under the pointer lock a mouse PRESS is a click at the crosshair (talk / hit / break),
+    // not the start of a drag. The old turn() pressed, moved and released: with an NPC on the crosshair every "look" opened
+    // that NPC's dialog, the dialog paused the world, and every later look turned nothing ("15 drags, 0 turned", "wrong NPC
+    // 2"). A child turns a locked view by moving the mouse. So: take the lock with a walk key (the gesture the browser
+    // accepts, engine LOCK_KEYS), then only move the mouse; only when the browser refuses the lock, drag the old way.
+    if (!(await lockedNow())) {
+      await page.keyboard.down('KeyW');
+      await wait(70);
+      await page.keyboard.up('KeyW');
+      await wait(250);
+    }
     const locked0 = await lockedNow();
     const yaw0 = await yawNow();
+    // what a child's mouse would hit here: an overlay over the canvas would swallow the press (a real bug), a paused
+    // world ignores the look (a dialog or card is open)
+    look.under = await page.evaluate(([x, y]) => (document.elementFromPoint(x, y)?.className ?? '').toString().slice(0, 60), [W / 2, H * 0.35]);
+    look.paused = (await stats())?.interact?.paused ?? null;
     const y = H * 0.35;
     const x0 = W / 2;
-    await page.mouse.move(x0, y);
-    await page.mouse.down();
-    await page.mouse.move(x0 + px, y, { steps: 10 });
-    await page.mouse.up();
+    if (locked0) {
+      // CDP carries movementX under the lock (measured: 25 per step for 25 px steps), so moves alone turn the view; the
+      // mouse stays inside the window (the browser clamps outside it), what the window cannot give is topped up below
+      const target = Math.max(5, Math.min(W - 5, lastMouseX + px));
+      // sideways only: a different height would turn the view up or down as well
+      const yy = lastMouseY || y;
+      await page.mouse.move(target, yy, { steps: 10 });
+      lastMouseX = target;
+      lastMouseY = yy;
+    } else {
+      await page.mouse.move(x0, y);
+      await page.mouse.down();
+      await page.mouse.move(x0 + px, y, { steps: 10 });
+      await page.mouse.up();
+    }
     await wait(250);
-    const locked = locked0 || (await lockedNow());
-    if (locked && yaw0 !== null) {
-      // the caller sized px for the mode the pointer was in when it asked (the first press of a drag may take the lock)
-      const want = -px * (locked0 ? RAD_LOCKED : RAD_PER_PX);
+    if (locked0 && yaw0 !== null) {
+      const want = -px * RAD_LOCKED;
       const got = wrapA((await yawNow()) - yaw0);
       const rest = want - got;
-      if (Math.abs(rest) > 0.01) {
+      // the rest, should a browser send no movementX (counted, so the report says how the look was made)
+      if (Math.abs(rest) > 0.03) {
         const mx = -rest / RAD_LOCKED;
         const n = 6;
         await page.evaluate(
@@ -262,6 +298,8 @@ async function turn(px) {
 }
 
 const radPer = async () => (touch ? RAD_PER_PX : (await lockedNow()) ? RAD_LOCKED : RAD_PER_PX);
+let lastMouseX = (touch ? 0 : W) / 2;
+
 const wrapA = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 // the world turns the view by 0.006 rad per mouse pixel and 0.008 per touch pixel (engine.ts), the camera is 70° tall
 const RAD_PER_PX = touch ? 0.008 : 0.006;
@@ -275,9 +313,11 @@ let faceMiss = null;
 // (a product fault) from "drawn, the bot did not get it on screen" (not checked)
 const faceMisses = [];
 // every measured drag of every face(): how many turned the view (shows the yaw measure works on a night with no miss)
-const look = { drags: 0, turned: 0, synthetic: 0 };
+const look = { drags: 0, turned: 0, synthetic: 0, under: null, paused: null, touchUnder: null };
 async function face(id) {
   progress('face');
+  // an open dialog pauses the world: a child closes it before looking around
+  if (await dlgOpen()) await closeDlg();
   // did any drag turn the view? (getStats().player.yaw; null on a page from before) - a look input that does nothing
   // makes every face miss, and must not pass as "the bot missed a drawn NPC" (review of #168)
   let turns = 0;
@@ -298,7 +338,10 @@ async function face(id) {
     const n = s?.npcView?.find((v) => v.id === id);
     // under a lock a click acts at the crosshair: the NPC has to be on it (a body is ~0.6 m wide), not just near the middle
     const locked = !touch && !!s?.interact?.pointerLocked;
-    if (n && n.vis && n.sx > 0 && n.sx < W && Math.abs(n.sx - W / 2) < (locked ? Math.min(W * 0.1, 36) : W * 0.1)) return n;
+    if (n && n.vis && n.sx > 0 && n.sx < W && Math.abs(n.sx - W / 2) < (locked ? Math.min(W * 0.1, 36) : W * 0.1)) {
+      // a click under a lock acts at the crosshair, which is a point, not a column: bring the NPC's height onto it too
+      return locked ? await alignPitch(id, n) : n;
+    }
     // pressed against the NPC (1 m): its feet and head both leave the screen, so no turn finds it; step back first
     // (local run 11-19: errand_neighbor at 1 m, three face misses in the lesson)
     if (n && !n.vis && n.dist < 1.4) {
@@ -307,7 +350,12 @@ async function face(id) {
     }
     // not on screen: about 50° to the right; on screen: the angle to it (dragging right turns the view right)
     const rpp = locked ? RAD_LOCKED : RAD_PER_PX;
-    const px = !n || !n.vis || n.sx < 0 || n.sx > W ? 0.9 / rpp : Math.atan((n.sx - W / 2) / FOCAL) / rpp;
+    // not on screen: turn to its bearing (where the scene graph says it stands) instead of guessing 50 degrees, which
+    // swung past it again and again (cafe_owner at 12 m: sx -124, 529, -124 ...)
+    const p = s?.player;
+    const sceneNpc = s?.npcScene?.find((x) => x.id === id);
+    const bearing = p && sceneNpc && typeof p.yaw === 'number' ? wrapA(Math.atan2(sceneNpc.x - p.x, sceneNpc.z - p.z) - p.yaw) : null;
+    const px = !n || !n.vis || n.sx < 0 || n.sx > W ? (bearing !== null ? -bearing / rpp : 0.9 / rpp) : Math.atan((n.sx - W / 2) / FOCAL) / rpp;
     // only drags big enough to see (over ~3 degrees) are checked for turning the view
     if (Math.abs(px * rpp) > 0.05 && typeof yaw === 'number') yaw0 = yaw;
     await turn(px);
@@ -329,6 +377,31 @@ async function face(id) {
   };
   faceMisses.push(faceMiss);
   return null;
+}
+
+/**
+ * Bring the NPC's height onto the crosshair by moving the mouse up or down (movementY, 0.0024 rad a pixel under the lock).
+ * The sign is found by trying: a move that makes the miss bigger is turned round. Returns the NPC's last view.
+ */
+let pitchSign = 1;
+let lastMouseY = 0;
+async function alignPitch(id, n0) {
+  let n = n0;
+  for (let i = 0; i < 5; i++) {
+    const err = n.sy - H / 2;
+    if (Math.abs(err) < H * 0.08) return n;
+    const dyPx = (pitchSign * Math.atan(err / FOCAL)) / 0.0024;
+    const target = Math.max(5, Math.min(H - 5, (lastMouseY || H / 2) + dyPx));
+    await page.mouse.move(lastMouseX, target, { steps: 6 });
+    lastMouseY = target;
+    await wait(250);
+    const s = await stats();
+    const n2 = s?.npcView?.find((v) => v.id === id);
+    if (!n2 || !n2.vis) return n;
+    if (Math.abs(n2.sy - H / 2) > Math.abs(err) * 1.05) pitchSign = -pitchSign;
+    n = n2;
+  }
+  return n;
 }
 
 /** Hold a key for ms (walking). */
@@ -502,7 +575,8 @@ await page.waitForFunction(() => (window.__lcwWorld.getStats?.()?.ground?.near ?
 const s0 = await stats();
 const npcSceneAtSpawn = s0?.npcScene ?? null;
 mark('spawn', { scene: s0?.scene, npcs: npcSceneAtSpawn?.filter((x) => x.shown).map((x) => x.id) ?? null });
-mark('start_cards', { clicked: await passStart() });
+const startClicked = await passStart();
+mark('start_cards', { clicked: startClicked, titleStillUp: await page.getByRole('button', { name: /^Go to (?!a friend)/i }).first().isVisible().catch(() => false) });
 await wait(1500);
 await shot('01-start');
 

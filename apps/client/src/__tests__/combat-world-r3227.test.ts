@@ -295,3 +295,79 @@ describe('R3227 the sky elevator can be climbed with the real body physics, from
     expect(b.onLadder).toBe(false);
   });
 });
+
+describe('R3227 the exposure clock of the bands in the gauges', () => {
+  const heat = { cold: 0, fire: false, roof: false, hazard: 'heat', suited: false } as const;
+  it('warns at half and four fifths, carries the child back at the limit, and a suit or leaving keeps it off', async () => {
+    const { stepHazard } = await import('../frame/gauges.js');
+    let clock = { exposure: 0, warned: 0 } as { exposure: number; warned: 0 | 1 | 2 };
+    const told: string[] = [];
+    let rescued: string | null = null;
+    for (let t = 0; t < 90 && !rescued; t++) {
+      const r = stepHazard(clock, heat, 1);
+      clock = r.clock;
+      if (r.warn) told.push(`${r.warn}@${t + 1}`);
+      if (r.rescue) rescued = `${r.rescue}@${t + 1}`;
+    }
+    expect(told).toEqual(['heat@30', 'heat@48']);
+    expect(rescued).toBe('heat@60');
+    // the vacuum has half the time
+    let v = { exposure: 0, warned: 0 } as { exposure: number; warned: 0 | 1 | 2 };
+    let at = 0;
+    for (; at < 90; at++) {
+      const r = stepHazard(v, { ...heat, hazard: 'vacuum' }, 1);
+      v = r.clock;
+      if (r.rescue) break;
+    }
+    expect(at + 1).toBe(30);
+    // with the suit nothing builds, and what had built drains
+    const s = stepHazard({ exposure: 20, warned: 1 }, { ...heat, suited: true }, 2);
+    expect(s.clock.exposure).toBe(10);
+    expect(s.rescue).toBeNull();
+    // away from the hazard it drains too, and the warnings start over at zero
+    expect(stepHazard({ exposure: 2, warned: 2 }, { cold: 0, fire: false, roof: false }, 1).clock).toEqual({ exposure: 0, warned: 0 });
+  });
+});
+
+describe('R3227 the height of a jump is the physics steps, not the frames the device drew', () => {
+  it('a body that jumps on 5 fps frames and one on 60 fps frames rise the same, as high as the table says', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const floor = (_x: number, y: number) => (y < 0 ? 1 : 0);
+    const rise = (dt: number): number => {
+      const b = makeBody(0.5, 0, 0.5);
+      b.onGround = true;
+      for (let t = 0; t < 2; t += dt) stepBody(b, { dx: 0, dz: 0, run: false, jump: t < 0.05 }, dt, floor);
+      return b.lastRise ?? 0;
+    };
+    const fast = rise(1 / 60);
+    const slow = rise(0.1);
+    expect(fast).toBeGreaterThan(1.3);
+    expect(Math.abs(fast - slow)).toBeLessThan(0.04);
+  });
+});
+
+describe('R3227 a child can walk into a dungeon: down the stair, through the rooms to the chest, with the real body physics', () => {
+  it('walks from the gate to the chest and meets the guards of its biome', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const { structuresNear, naturalBlock: nb, DUNGEON, lootChestCell, enemyKindsAt: ek, naturalBiome: biomeAt } = await import('@lcw/sim-core');
+    let dg: ReturnType<typeof structuresNear>[number] | null = null;
+    for (let gx = -6; gx < 14 && !dg; gx++) for (let gz = -6; gz < 14 && !dg; gz++) dg = structuresNear(gx * 192, gx * 192 + 191, gz * 192, gz * 192 + 191).find((s) => s.kind === 'dungeon') ?? null;
+    expect(dg).not.toBeNull();
+    const s = dg!;
+    const at = (x: number, y: number, z: number): number => nb(x, y, z);
+    // stand on the ground two metres west of the gate, walk east
+    const b = makeBody(s.x - 1.5, s.gy + 1, s.z + 0.5);
+    for (let t = 0; t < 1; t += 1 / 60) stepBody(b, { dx: 0, dz: 0, run: false, jump: false }, 1 / 60, at);
+    const chest = lootChestCell(s);
+    let t = 0;
+    for (; t < 60 && b.x < chest.x - 1.2; t += 1 / 60) stepBody(b, { dx: 1, dz: 0, run: false, jump: false }, 1 / 60, at);
+    expect(b.x, 'walked to the chest room').toBeGreaterThanOrEqual(chest.x - 1.3);
+    expect(Math.abs(b.y - (s.gy - DUNGEON.depth + 1)), 'at the rooms\' floor').toBeLessThan(0.1);
+    expect(Math.abs(b.z - (s.z + 0.5))).toBeLessThan(0.8);
+    expect(t).toBeLessThan(40);
+    // the guards of this biome find the room's floor
+    const biome = biomeAt(s.x + 30, s.z);
+    const kinds = ek({ x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z), biome, cave: true, openSky: false }, false);
+    expect(kinds.length).toBeGreaterThan(0);
+  });
+});

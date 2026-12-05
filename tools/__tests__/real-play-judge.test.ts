@@ -59,6 +59,12 @@ describe('real-play judgement for the nightly audit', () => {
     }
   });
 
+  it('a run whose title card was never pressed says so first (R3227: the world took no input, those findings are not measures)', () => {
+    const f = judgeView({ ...clean(), titleStillUp: true, clickSuccess: '0/0', keySuccess: '0/0' });
+    expect(f[0]).toMatchObject({ id: 'play:title-card-up', owner: 'world' });
+    expect(judgeView({ ...clean(), titleStillUp: false })).toEqual([]);
+  });
+
   it('a run that did not finish is "not checked", never a regression; a run that never tried a talk is a regression', () => {
     expect(playRegressions({ pc: null })).toEqual([]);
     expect(playNotRun({ pc: null, touch: clean() }, { pc: { killed: true, code: null } })).toEqual([{ view: 'pc', why: '시간 한도에 멈춤' }]);

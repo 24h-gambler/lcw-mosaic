@@ -15,6 +15,7 @@
  * Every number here is a layout choice (no tuning value of the docs lives in this file); the band limits are TUNING's.
  */
 import { CHUNK_SIZE } from './chunk.js';
+import { TUNING } from './tuning.js';
 
 const AIR = 0;
 const STONE = 1;
@@ -404,5 +405,38 @@ export function bandChunkYs(cx: number, cz: number): number[] {
 export function stopOfBand(band: string): { band: string; y: number } | null {
   return ELEVATOR.stops.find((s) => s.band === band) ?? null;
 }
+
+// ---- what the bands ask of the child (docs/03 D1: heat in the deep core, no air above the station's hull)
+
+export type Hazard = 'heat' | 'vacuum';
+/** The shop item (a body piece) that keeps each hazard off (docs/03 D2: 방열복, 우주복). */
+export const HAZARD_SUIT: Readonly<Record<Hazard, string>> = { heat: 'heat_suit', vacuum: 'space_suit' };
+
+/** Inside the station's hull hall or its docking tube there is air. */
+export function bandPressurized(x: number, y: number, z: number): boolean {
+  if (x > hullBox.x0 && x < hullBox.x1 && z > hullBox.z0 && z < hullBox.z1 && y >= ST_Y && y < hullBox.y1) return true;
+  return x > tubeBox.x0 && x < tubeBox.x1 && z > tubeBox.z0 && z < tubeBox.z1 && y > tubeBox.y0 && y < tubeBox.y1;
+}
+
+/** What the place asks of the child without the suit: heat in the deep core (below -150), vacuum from 300 m up outside the hull. */
+export function bandHazard(x: number, y: number, z: number): Hazard | null {
+  if (y < -150) return 'heat';
+  if (y >= 300 && !bandPressurized(x, y, z)) return 'vacuum';
+  return null;
+}
+
+/** Seconds of exposure without the suit until the rescue: the docs/03 D1 gauge rates (heat 60 s, oxygen 30 s). */
+export function hazardLimitSec(h: Hazard): number {
+  return 100 / (h === 'heat' ? TUNING.gauges.heatDecayPerSecNoGear : TUNING.gauges.oxygenDecayPerSecNoGear);
+}
+
+/** One step of the exposure clock: it fills without the suit and drains (faster) with it or away from the hazard. */
+export function exposureStep(sec: number, hazard: Hazard | null, suited: boolean, dt: number): number {
+  if (hazard && !suited) return Math.min(hazardLimitSec(hazard) + 1, sec + dt);
+  return Math.max(0, sec - dt * 5);
+}
+
+/** Where the rescue puts the child: heat -> the hospital square (the caller's scene), vacuum -> the station's airlock (the hull's inside). */
+export const AIRLOCK = { x: hullBox.x0 + 6.5, y: ST_Y, z: EZ + 5.5 };
 
 export { DARK_PLANK as BAND_DARK, WOOL_WHITE as BAND_WHITE };

@@ -63,6 +63,15 @@ export function currentSrc(): string | null {
   }
 }
 
+/**
+ * R3227: keep the landing link's campaign for the whole visit. The key used to be stored only when an event fired or
+ * the order went in, so a visitor who came from a campaign link and walked to /pricing through the header (no event)
+ * ordered with no campaign (measured 12-06 on production: src=null). SiteRoot calls this once on load.
+ */
+export function rememberSrc(): void {
+  currentSrc();
+}
+
 export function eventPayload(event: SiteEvent, path: string, src?: string | null): string {
   const cleanPath = (path.split(/[?#]/)[0] ?? '/').slice(0, 64);
   return JSON.stringify(src && SRC_RE.test(src) ? { event, path: cleanPath, src } : { event, path: cleanPath });

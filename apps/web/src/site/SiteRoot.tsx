@@ -3,6 +3,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { siteCss } from './siteCss.js';
 import { NavContext, SiteFooter, SiteHeader } from './SiteShell.js';
 import { metaFor, parseSitePath, type SiteLocation } from './routes.js';
+import { rememberSrc } from './track.js';
 import { LandingPage } from './pages/Landing.js';
 import { ParentsPage } from './pages/Parents.js';
 import { PlayPage } from './pages/Play.js';
@@ -82,6 +83,9 @@ export function SiteRoot({ initialPath, tryProps }: SiteRootProps): React.ReactE
       });
     } else setPath(target);
   }, []);
+
+  // R3227: the campaign key of the landing link stays for the whole visit (track.ts rememberSrc)
+  useEffect(() => rememberSrc(), []);
 
   useEffect(() => {
     const onPop = () => setPath(window.location.pathname);

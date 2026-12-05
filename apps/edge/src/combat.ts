@@ -6,18 +6,23 @@
  * never pays.
  *
  * - `POST /v1/combat/kill {enemy, request_id}` -> `{ok, enemy, paid, drop, coins_total, capped?}`
+ * - `POST /v1/combat/band {band, y}`          -> `{ok, band, first}`: the child reached a vertical band (an elevator stop, a dug shaft, a
+ *   built tower). A kill of a band's enemy pays only after its band was reached (surface enemies: always), one kind pays at
+ *   most `perKindDaily` kills a KST day, and never sooner after the last kill than the hits it takes (`minKillGapMs`):
+ *   the server cannot see where the child stands, so what it checks is progress and plausibility (R3227 review).
  * - `POST /v1/combat/knockout {request_id}`    -> `{ok, fee, coins_total}`: 5% of the coins carried, at most 100, once per
  *   request id, at most knockoutsPerMin a minute; nothing else is taken (docs/03 D9 쓰러짐).
  */
 import type { Hono } from 'hono';
 import { z } from 'zod';
 import { kstDayStart } from '@lcw/content';
-import { enemyDrop, hospitalFee, isEnemyKind, killPay, TUNING } from '@lcw/sim-core';
+import { enemyBand, enemyDrop, hospitalFee, isEnemyKind, killPay, minKillGapMs, TUNING, yInBand } from '@lcw/sim-core';
 import type { ShopDeps } from './shop.js';
 
 const Who = { player_id: z.string().min(1).max(64), world_id: z.string().min(1).max(96) };
 const RID = z.string().regex(/^[A-Za-z0-9_-]{8,48}$/);
 const KillSchema = z.object({ ...Who, enemy: z.string().min(1).max(24), request_id: RID });
+const BandSchema = z.object({ ...Who, band: z.string().min(1).max(24), y: z.number().min(-4096).max(4096) });
 const KnockoutSchema = z.object({ ...Who, request_id: RID });
 
 export function mountCombatRoutes(app: Hono, deps: ShopDeps): void {
@@ -34,6 +39,18 @@ export function mountCombatRoutes(app: Hono, deps: ShopDeps): void {
       if (done.reason !== `combat:${enemy}`) return c.json({ error: 'request_reused' }, 409);
       return c.json({ ok: true, repeated: true, enemy, paid: Number(done.delta), drop: enemyDrop(enemy)?.item ?? null, coins_total: world.getPlayerBalance(playerId) });
     }
+    // R3227 review: a band's enemy pays only after the band was reached; one kind pays a few kills a day; a kill cannot
+    // follow the last one sooner than its hits take
+    const band = enemyBand(enemy);
+    if (band && band !== 'surface' && !world.sql.get('select 1 as x from ledger where player = ? and ref = ?', [playerId, `band:${band}`])) {
+      return c.json({ error: 'band_not_reached', band }, 409);
+    }
+    const kindToday = world.sql.get<{ n: number }>('select count(*) as n from ledger where player = ? and reason = ? and at >= ?', [playerId, `combat:${enemy}`, kstDayStart(now)]);
+    if (Number(kindToday?.n ?? 0) >= (TUNING.combat.serverCaps.perKindDaily[enemy] ?? 0)) {
+      return c.json({ ok: true, enemy, paid: 0, capped: true, cap_kind: TUNING.combat.serverCaps.perKindDaily[enemy] ?? 0, drop: enemyDrop(enemy)?.item ?? null, coins_total: world.getPlayerBalance(playerId) });
+    }
+    const last = world.sql.get<{ at: number }>("select max(at) as at from ledger where player = ? and reason like 'combat:%'", [playerId]);
+    if (last?.at && now - Number(last.at) < minKillGapMs(enemy)) return c.json({ error: 'too_fast' }, 429);
     const recent = world.sql.get<{ n: number }>("select count(*) as n from ledger where player = ? and reason like 'combat:%' and at >= ?", [playerId, now - 60_000]);
     if (Number(recent?.n ?? 0) >= TUNING.combat.serverCaps.killsPerMin) return c.json({ error: 'too_fast' }, 429);
     const paidToday = world.sql.get<{ s: number | null }>("select sum(delta) as s from ledger where player = ? and reason like 'combat:%' and at >= ?", [playerId, kstDayStart(now)]);
@@ -42,6 +59,19 @@ export function mountCombatRoutes(app: Hono, deps: ShopDeps): void {
     if (pay < 1) return c.json({ ok: true, enemy, paid: 0, capped: true, drop, cap: TUNING.combat.serverCaps.dailyCoins, coins_total: world.getPlayerBalance(playerId) });
     world.appendLedger(playerId, pay, `combat:${enemy}`, ref, now);
     return c.json({ ok: true, enemy, paid: pay, drop, coins_total: world.getPlayerBalance(playerId) }, 201);
+  });
+
+  app.post('/v1/combat/band', async (c) => {
+    const p = BandSchema.safeParse(await c.req.json().catch(() => undefined));
+    if (!p.success) return c.json({ error: 'invalid_band_request' }, 400);
+    const { player_id: playerId, world_id: worldId, band, y } = p.data;
+    const world = deps.worlds.get(worldId);
+    if (!world) return c.json({ error: 'unknown_world' }, 404);
+    if (!yInBand(band, y)) return c.json({ error: 'not_in_band', band }, 409);
+    const ref = `band:${band}`;
+    if (world.sql.get('select 1 as x from ledger where player = ? and ref = ?', [playerId, ref])) return c.json({ ok: true, band, first: false });
+    world.appendLedger(playerId, 0, 'band', ref, deps.nowMs());
+    return c.json({ ok: true, band, first: true }, 201);
   });
 
   app.post('/v1/combat/knockout', async (c) => {

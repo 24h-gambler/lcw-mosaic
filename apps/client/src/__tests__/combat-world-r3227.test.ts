@@ -9,6 +9,7 @@ import { TUNING, enemyKindsAt, naturalBiome, naturalBlock, naturalHeight, planSp
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { VOICE_SKILL_DATA } from '@lcw/content';
 import { EnemyField, floorFrom, probeColumn, inTownMap, type EnemyHooks } from '../world/combat.js';
+import { JUMP_BUFFER_MS, jumpWanted } from '../world/physics.js';
 
 function field(over: Partial<EnemyHooks> = {}) {
   const hurts: Array<{ kind: string; hp: number }> = [];
@@ -209,5 +210,31 @@ describe('R3227 the spawn plan on the real natural ground (probeColumn + planSpa
     for (let b = 0; b < 600; b++) for (const s of planSpawns({ seed: 5, bucket: b, player: { x: at!.x, y: at!.y, z: at!.z }, night: false, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
     expect(seen.has('bat')).toBe(true);
     expect(kindsSeen({ x: 100, z: 100 }, -40, false).size).toBe(0);
+  });
+});
+
+describe('R3227 the jump press is kept for a time window, not a frame count', () => {
+  it('a tap that began and ended between two slow frames still jumps; a late frame does not', () => {
+    // pressed at t=1000 and released at t=1090; the next frame comes at 1100 (10 fps) or 1200 (5 fps)
+    expect(jumpWanted(false, 1000, 1100)).toBe(true);
+    expect(jumpWanted(false, 1000, 1000 + JUMP_BUFFER_MS - 1)).toBe(true);
+    expect(jumpWanted(false, 1000, 1000 + JUMP_BUFFER_MS)).toBe(false);
+    expect(jumpWanted(false, 1000, 1400)).toBe(false);
+  });
+  it('a held control jumps whenever it is held, and no press at all never jumps', () => {
+    expect(jumpWanted(true, -1e9, 5000)).toBe(true);
+    expect(jumpWanted(false, -1e9, 5000)).toBe(false);
+  });
+  it('the body jumps off the ground on a buffered press and not in the air', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const floor = (_x: number, y: number) => (y < 0 ? 1 : 0);
+    const b = makeBody(0.5, 0, 0.5);
+    b.onGround = true;
+    stepBody(b, { dx: 0, dz: 0, run: false, jump: jumpWanted(false, 1000, 1100) }, 0.05, floor);
+    expect(b.vy).toBeGreaterThan(5);
+    b.vy = 0;
+    b.onGround = false;
+    stepBody(b, { dx: 0, dz: 0, run: false, jump: jumpWanted(false, 1000, 1100) }, 0.01, floor);
+    expect(b.vy).toBeLessThanOrEqual(0);
   });
 });

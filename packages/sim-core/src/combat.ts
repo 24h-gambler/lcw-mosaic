@@ -234,3 +234,21 @@ export function killPay(kind: string, paidToday: number): number {
   if (!d) return 0;
   return Math.max(0, Math.min(d.coins, TUNING.combat.serverCaps.dailyCoins - paidToday));
 }
+
+/** The vertical band an enemy kind lives in (the surface is open to everyone; the others need the band reached). */
+export function enemyBand(kind: string): string | null {
+  return TUNING.combat.enemies[kind]?.band ?? null;
+}
+
+/** The soonest (ms) a kill of this kind can follow the last kill: the hits of the best sword it takes, one swing apart. */
+export function minKillGapMs(kind: string): number {
+  const hp = TUNING.combat.enemies[kind]?.hp ?? 0;
+  const c = TUNING.combat.serverCaps;
+  return Math.ceil(hp / c.bestHit) * c.swingMs;
+}
+
+/** Is `y` inside the vertical band `band` (TUNING.verticalBands)? */
+export function yInBand(band: string, y: number): boolean {
+  const b = TUNING.verticalBands.find((x) => x.id === band);
+  return !!b && y >= b.minY && y <= b.maxY;
+}

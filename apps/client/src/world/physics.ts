@@ -29,6 +29,18 @@ export const STEP_UP_MAX = 1.05;
 /** Without auto jump: stairs, slabs and paths only (a slab on a path is 0.6 up; a whole block never). */
 export const STEP_UP_SMALL = 0.65;
 
+/** A jump press still counts this long (ms of the clock, not frames) after it began, until the body is off the ground. */
+export const JUMP_BUFFER_MS = 160;
+
+/**
+ * Does the child want to jump this frame: the jump control is held, or it was pressed within JUMP_BUFFER_MS of now. On a
+ * slow device a tap can begin and end between two frames (5 fps = 200 ms a frame), so a held flag alone loses it. The
+ * buffer is a time window: a frame that comes after the window sees no press; a press repeated by the key (held) is `held`.
+ */
+export function jumpWanted(held: boolean, pressedAtMs: number, nowMs: number): boolean {
+  return held || nowMs - pressedAtMs < JUMP_BUFFER_MS;
+}
+
 export interface Body {
   x: number;
   y: number;

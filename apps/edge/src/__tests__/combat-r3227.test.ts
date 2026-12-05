@@ -3,8 +3,8 @@
  * enemy pays the table's drop once per request id, bounded by the day cap and the per-minute cap; the hospital takes
  * 5% of the coins (at most 100) once per request id; a made-up enemy pays nothing; the coins are the ledger's.
  */
-import { describe, expect, it } from 'vitest';
-import { TUNING } from '@lcw/sim-core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { minKillGapMs, TUNING } from '@lcw/sim-core';
 import { PlatformDO, type LcwEnv } from '../platform.js';
 import { fakeDurableStorage } from './fake-do.js';
 
@@ -33,6 +33,11 @@ async function child(p: PlatformDO, playerId: string, fam: string) {
   const code = await call(p, 'POST', `/v1/family/children/${playerId}/device-code`, {}, g);
   return bearer((await call(p, 'POST', '/v1/device/link', { code: code.body.code }, anon)).body.device_token);
 }
+/** the platform reads Date.now(): a fake clock moves it between calls */
+let clock = Date.now();
+const tick = (ms: number) => vi.setSystemTime((clock += ms));
+vi.useFakeTimers({ toFake: ['Date'], now: clock });
+afterEach(() => tick(120_000));
 const coins = async (p: PlatformDO, dev: Record<string, string>) => (await call(p, 'GET', '/v1/shop', undefined, dev)).body.coins_total as number;
 
 describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 60_000 }, () => {
@@ -62,28 +67,84 @@ describe('R3227 combat: kills pay the table, the hospital takes 5%', { timeout: 
     expect(await coins(p, dev)).toBe(c0 + 5);
   });
 
-  it('kills a minute are capped (slimes: 20 pay, the rest wait)', async () => {
+  it('kills a minute are capped (slimes one second apart: 20 pay, the rest wait)', async () => {
     const p = platform();
     const dev = await child(p, 'kid-rate', 'fam-rate');
     const c0 = await coins(p, dev);
+    // 30 slimes a day is the kind cap: spread the minute's 20 kills over two KST days is not needed, 20 < 30
     let tooFast = 0;
-    const n = TUNING.combat.serverCaps.killsPerMin + 5;
-    for (let i = 0; i < n; i++) {
+    let paid = 0;
+    for (let i = 0; i < 22; i++) {
       const r = await call(p, 'POST', '/v1/combat/kill', { enemy: 'slime', request_id: `req-rate-${String(i).padStart(3, '0')}` }, dev);
       if (r.status === 429) tooFast++;
+      else paid += r.body.paid;
+      tick(1_100);
     }
-    expect(tooFast).toBe(5);
-    expect(await coins(p, dev)).toBe(c0 + 5 * TUNING.combat.serverCaps.killsPerMin);
+    // one kill each 1.1 s is 54 a minute: the 20-a-minute cap is hit after 20 kills (22 s), later ones inside the minute are refused
+    expect(tooFast).toBe(2);
+    expect(paid).toBe(5 * TUNING.combat.serverCaps.killsPerMin);
+    expect(await coins(p, dev)).toBe(c0 + paid);
   });
 
-  it('the day cap stops the coins (150 + 150 + 100, then nothing)', async () => {
+  it('a kill sooner after the last than its hits take is refused (a void fragment needs 12 swings of the best sword)', async () => {
+    const p = platform();
+    const dev = await child(p, 'kid-gap', 'fam-gap');
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 700 }, dev)).status).toBe(201);
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-gap-0001' }, dev)).body.paid).toBe(150);
+    tick(1_000);
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-gap-0002' }, dev)).status).toBe(429);
+    tick(minKillGapMs('void_fragment'));
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-gap-0003' }, dev)).body.paid).toBe(150);
+  });
+
+  it('a band enemy pays only after its band was reached; the claim must fit the band; the surface needs none', async () => {
+    const p = platform();
+    const dev = await child(p, 'kid-band', 'fam-band');
+    const c0 = await coins(p, dev);
+    // by name alone: nothing
+    const r = await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-band-001' }, dev);
+    expect(r.status).toBe(409);
+    expect(r.body).toMatchObject({ error: 'band_not_reached', band: 'deep_space' });
+    expect(await coins(p, dev)).toBe(c0);
+    // a claim at the wrong height is refused, an unknown band too
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 5 }, dev)).status).toBe(409);
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'moon', y: 5 }, dev)).status).toBe(409);
+    // the first claim opens it, a second says so
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 650 }, dev)).body).toMatchObject({ ok: true, first: true });
+    expect((await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 650 }, dev)).body).toMatchObject({ ok: true, first: false });
+    // a lower band stays closed: the mine and the surface are other bands
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'bat', request_id: 'req-band-002' }, dev)).status).toBe(409);
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'slime', request_id: 'req-band-003' }, dev)).status).toBe(201);
+  });
+
+  it('one kind pays only perKindDaily kills a day, then nothing, and a new day starts again', async () => {
+    const p = platform();
+    const dev = await child(p, 'kid-kind', 'fam-kind');
+    await call(p, 'POST', '/v1/combat/band', { band: 'deep_space', y: 700 }, dev);
+    const gap = minKillGapMs('void_fragment') + 100;
+    const paid: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      paid.push((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: `req-kind-${String(i).padStart(3, '0')}` }, dev)).body.paid);
+      tick(gap);
+    }
+    // 3 a day by kind: 150 + 150 + 100 (the 400 day cap trims the third), then nothing
+    expect(paid).toEqual([150, 150, 100, 0, 0]);
+    tick(24 * 3_600_000);
+    expect((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: 'req-kind-new1' }, dev)).body.paid).toBe(150);
+  });
+
+  it('the day cap stops the coins across kinds (what each kind may pay adds to more than the cap)', async () => {
     const p = platform();
     const dev = await child(p, 'kid-cap', 'fam-cap');
-    const c0 = await coins(p, dev);
-    const paid: number[] = [];
-    for (let i = 0; i < 5; i++) paid.push((await call(p, 'POST', '/v1/combat/kill', { enemy: 'void_fragment', request_id: `req-cap-${String(i).padStart(3, '0')}` }, dev)).body.paid);
-    expect(paid).toEqual([150, 150, 100, 0, 0]);
-    expect(await coins(p, dev)).toBe(c0 + TUNING.combat.serverCaps.dailyCoins);
+    for (const [band, y] of [['deep_core', -200], ['space_station', 400], ['sky_island', 150]] as const) await call(p, 'POST', '/v1/combat/band', { band, y }, dev);
+    let total = 0;
+    let i = 0;
+    for (const kind of ['lava_spirit', 'lava_spirit', 'lava_spirit', 'lava_spirit', 'broken_drone', 'broken_drone', 'broken_drone']) {
+      const r = await call(p, 'POST', '/v1/combat/kill', { enemy: kind, request_id: `req-cap-${String(i++).padStart(3, '0')}` }, dev);
+      total += r.body.paid ?? 0;
+      tick(minKillGapMs(kind) + 100);
+    }
+    expect(total).toBe(TUNING.combat.serverCaps.dailyCoins);
   });
 
   it('the hospital takes 5% of the coins (at most 100) once per request id and nothing else', async () => {

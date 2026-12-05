@@ -20,7 +20,7 @@ import { makeBlockMaterials } from './materials.js';
 import { AutoTierPicker, ResolutionGovernor, TIER_SETTINGS, graphicsFor } from './tiers.js';
 import { Effects } from './effects.js';
 import { WorldHud } from './hud.js';
-import { STEP_UP_MAX, STEP_UP_SMALL, makeBody, pickVoxel, raycastDistance, stepBody, type Body, type MoveIntent } from './physics.js';
+import { STEP_UP_MAX, STEP_UP_SMALL, jumpWanted, makeBody, pickVoxel, raycastDistance, stepBody, type Body, type MoveIntent } from './physics.js';
 import { Butterflies, Windmill, makeItemModel } from './props.js';
 import { Storefronts } from './storefront.js';
 import { MINIMAP_AREA, Wayfinder, minimapSteps, type MapPerson } from './wayfinding.js';
@@ -54,8 +54,6 @@ const PLAYER_LOOK: NpcLook = { skin: 0xf2c7a5, hair: 0x2a2320, shirt: 0x3fa9f5, 
 export const TALK_RANGE = 3.6;
 /** a hand turn of the view holds off the walk's own view pull and arrival turn this long (ms) */
 const LOOK_HOLD_MS = 800;
-/** a jump press still counts this long after it began, until the body is off the ground (R3227, slow frames) */
-const JUMP_BUFFER_MS = 160;
 /** within this of a scene's standing spot the child is visiting that scene (m) */
 const VISIT_R = 10;
 const CAM_DIST_DEFAULT = 6.2;
@@ -189,7 +187,7 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   let autoJump = false;
 
   // ---- HUD first so the loading card shows while the town is built.
-  /** R3227: when a jump press began (ms): a tap shorter than one frame of a slow device is still a jump */
+  /** R3227: when a jump press began (ms of performance.now): physics.ts jumpWanted keeps it for JUMP_BUFFER_MS, so a tap shorter than one frame of a slow device is still a jump */
   let jumpPressedAt = -1e9;
   const jumpTrack: { from: { body: number; cam: number; bodyMax: number; camMax: number } | null; last: { body: number; cam: number; n: number } | null } = { from: null, last: null };
   const input = { fwd: 0, side: 0, run: false, jump: false, stickX: 0, stickZ: 0, stick: false, keys: new Set<string>() };
@@ -2456,7 +2454,7 @@ ${line(s.help)}` : line(s.text), 4000);
       intent.dx = fx * f - fz * s;
       intent.dz = fz * f + fx * s;
       intent.run = k.has('ShiftLeft') || k.has('ShiftRight') || (input.stick && Math.hypot(input.stickX, input.stickZ) > 0.92);
-      intent.jump = k.has('Space') || input.jump || performance.now() - jumpPressedAt < JUMP_BUFFER_MS;
+      intent.jump = jumpWanted(k.has('Space') || input.jump, jumpPressedAt, performance.now());
       const mm = performance.now() < dizzyUntil ? Math.min(moveMult, TUNING.combat.dizzySpeedMult) : moveMult;
       if (mm < 1) {
         // cap the length at 1 first (physics clamps it there): a diagonal (about 1.41) times 0.85 stayed over 1 and the

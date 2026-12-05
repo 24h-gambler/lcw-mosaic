@@ -293,7 +293,17 @@ export const TUNING = {
     dizzyDurationSec: 30,
     dizzySpeedMult: 0.7,
     /** server caps per child (apps/edge/src/combat.ts): coins from kills a KST day, kills a minute, hospital rests a minute */
-    serverCaps: { dailyCoins: 400, killsPerMin: 20, knockoutsPerMin: 3, killBatchMax: 1 }
+    serverCaps: {
+      dailyCoins: 400,
+      killsPerMin: 20,
+      knockoutsPerMin: 3,
+      killBatchMax: 1,
+      /** R3227 review: one kind pays this many kills a KST day (the day cap alone let void shards be claimed by name) */
+      perKindDaily: { slime: 30, bat: 24, scorpion: 12, ice_golem: 8, lava_spirit: 5, cloud_jellyfish: 10, broken_drone: 6, void_fragment: 3 } as Record<string, number>,
+      /** fewest hits of the best sword (7) the kind needs, times one swing of the sword (ms): a kill sooner than that after the last is not plausible */
+      swingMs: 500,
+      bestHit: 7
+    }
   },
   trade: {
     feeRateByStars: { 1: 0.1, 2: 0.05, 3: 0 } as Record<1 | 2 | 3, number>

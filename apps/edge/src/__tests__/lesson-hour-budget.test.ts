@@ -123,6 +123,7 @@ describe('R2735: Cloudflare cost of one lesson hour', () => {
       'apps/client/src/frame/useGauges.ts': 'gauges in localStorage',
       'apps/client/src/lesson/LessonLayer.tsx': 'hint animation',
       'apps/client/src/lesson/LessonSide.tsx': 'side panel distance',
+      'apps/client/src/world/ArenaLayer.tsx': 'R3227 arena round clock on screen (local, no request; the room pushes the round)',
       'apps/client/src/start/PassLayer.tsx': 'guest pass friend only (30 s), not in a lesson',
       'apps/client/src/world/seat.ts': 'free-trial beat: 60 s, only a trial child outside a lesson (a seat or lesson never beats), skipped while hidden',
       'apps/client/src/world/engine.ts': 'pointer-lock watch (local, no request; R326 world input)',

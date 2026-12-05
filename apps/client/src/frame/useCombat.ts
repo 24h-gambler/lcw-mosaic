@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import { TUNING } from '@lcw/sim-core';
 import type { WorldHandle } from '../world/api.js';
 import { ENEMY_NAMES, WORLD_STRINGS as W } from '../world/strings.js';
-import { combatKill, combatKnockout, newRequestId } from './shop-api.js';
+import { combatBand, combatKill, combatKnockout, newRequestId } from './shop-api.js';
 import type { FrameAuth } from './menu/types.js';
 
 export function useCombat(world: WorldHandle | null, auth: FrameAuth): { defeat: () => void } {
@@ -25,6 +25,14 @@ export function useCombat(world: WorldHandle | null, auth: FrameAuth): { defeat:
           world.notice?.(W.enemyDown(drop, r.data.paid));
         } else world.notice?.(W.enemyDown(drop, 0));
       });
+    });
+  }, [world]);
+  // R3227: the first time the child stands in a band (the elevator's stops, a shaft, a tower) the server learns it:
+  // that band's enemies pay from then on (edge combat.ts band_not_reached)
+  useEffect(() => {
+    if (!world?.onBandEnter) return;
+    return world.onBandEnter((band, y) => {
+      void combatBand(authRef.current, band, y);
     });
   }, [world]);
   const defeat = useCallback(() => {

@@ -20,6 +20,7 @@
  * steps and every saved cell keep their meaning.
  */
 import { CHUNK_SIZE, type CubicChunk } from './chunk.js';
+import { bandBlockAt, bandFeaturesNear } from './bands.js';
 import { TUNING } from './tuning.js';
 
 /** Block ids (town.ts BK, the content palette): repeated here so this file has no import cycle with town.ts. */
@@ -629,9 +630,12 @@ export function lootChestsNear(x0: number, x1: number, z0: number, z1: number): 
 /** The natural block at any cell of the world (what an untouched cell holds). */
 export function naturalBlock(x: number, y: number, z: number): number {
   if (y <= TUNING.world.yMin) return BEDROCK;
+  let col: NaturalColumn | null = null;
+  const colOf = (): NaturalColumn => (col ??= columnOf(x, z));
+  // R3227 the vertical bands (bands.ts): the elevator, sky islands, the station, deep space, the deep halls
+  const band = bandBlockAt(x, y, z, () => colOf().h);
+  if (band >= 0) return band;
   if (y <= NATURAL_MAX_SURFACE + TREE_REACH || y <= TUNING.world.yMin + 3) {
-    let col: NaturalColumn | null = null;
-    const colOf = (): NaturalColumn => (col ??= columnOf(x, z));
     const st = structureBlock(x, y, z, colOf);
     if (st >= 0) return st;
     const c = colOf();
@@ -663,8 +667,10 @@ export function fillNaturalChunk(chunk: CubicChunk): boolean {
   const y0 = chunk.cy * S;
   const z0 = chunk.cz * S;
   const yMin = TUNING.world.yMin;
-  // wholly above any ground, tree and structure: air
-  if (y0 > NATURAL_MAX_SURFACE + TREE_REACH && y0 + S - 1 > yMin + 3) return false;
+  // R3227 band features reaching into this chunk (the elevator, islands, the station, halls)
+  const bands = bandFeaturesNear(x0, x0 + S - 1, z0, z0 + S - 1, y0, y0 + S - 1);
+  // wholly above any ground, tree and structure: air (unless a band feature stands here)
+  if (y0 > NATURAL_MAX_SURFACE + TREE_REACH && y0 + S - 1 > yMin + 3 && bands.length === 0) return false;
   let any = false;
   const put = (lx: number, ly: number, lz: number, id: number): void => chunk.generateVoxel(lx, ly, lz, id);
   const cols: NaturalColumn[] = new Array(S * S);
@@ -725,6 +731,30 @@ export function fillNaturalChunk(chunk: CubicChunk): boolean {
           if (c < 0) continue;
           put(x - x0, y - y0, z - z0, c);
           if (c !== AIR) any = true;
+        }
+      }
+    }
+  }
+  // the bands last: a carved hall or shaft decides its cells over the ground, an island or hull over the air
+  for (const f of bands) {
+    for (let z = Math.max(z0, f.z0); z <= Math.min(z0 + S - 1, f.z1); z++) {
+      for (let x = Math.max(x0, f.x0); x <= Math.min(x0 + S - 1, f.x1); x++) {
+        const col = f.aboveGround ? cols[(z - z0) * S + (x - x0)]! : null;
+        for (let y = Math.max(y0, f.y0); y <= Math.min(y0 + S - 1, f.y1); y++) {
+          // a feature earlier in the order wins where two overlap (same rule as bandBlockAt)
+          let v = f.cell(x, y, z);
+          if (v < 0 || (col && y <= col.h)) continue;
+          for (const g of bands) {
+            if (g === f) break;
+            if (x < g.x0 || x > g.x1 || y < g.y0 || y > g.y1 || z < g.z0 || z > g.z1) continue;
+            const gv = g.cell(x, y, z);
+            if (gv >= 0 && !(g.aboveGround && y <= columnOf(x, z).h)) {
+              v = gv;
+              break;
+            }
+          }
+          put(x - x0, y - y0, z - z0, v);
+          if (v !== AIR) any = true;
         }
       }
     }

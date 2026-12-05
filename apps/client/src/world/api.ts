@@ -225,6 +225,8 @@ export interface WorldHandle {
    * `onHeal`: a voice skill heals (percent of the bar). `dizzy`: walking is slower for `sec` seconds (the hospital).
    * `castSkill`: a voice skill from a line of text (V does this from the microphone). `attackNow`: one attack at the crosshair.
    */
+  /** R3227: the child is in this vertical band (TUNING.verticalBands id) at height y: said once per band per visit, at once on entering */
+  onBandEnter?(cb: (band: string, y: number) => void): () => void;
   setWorn?(sockets: Readonly<Record<string, string | null>>): void;
   onDamage?(cb: (pct: number, hp: number) => void): () => void;
   onEnemyDown?(cb: (kind: string) => void): () => void;

@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import { drawState } from './draw-state.js';
-import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
+import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, toolBreakSeconds, weaponInHand, weaponKit, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
@@ -1280,6 +1280,9 @@ ${line(s.help)}` : line(s.text), 4000);
   let voiceSession: SpeechSession | null = null;
   let combatTouchOn = false;
   const combatCounts = { kills: 0, swings: 0, shots: 0, hurts: 0, skills: 0, spawned: 0 };
+  const bandListeners = new Set<(band: string, y: number) => void>();
+  const bandsTold = new Map<string, number>();
+  let bandCheckAt = 0;
   const downListeners = new Set<(kind: string) => void>();
   const damageListeners = new Set<(pct: number, hp: number) => void>();
   const healListeners = new Set<(pct: number) => void>();
@@ -1494,6 +1497,15 @@ ${line(s.help)}` : line(s.text), 4000);
   const probeSpot = (x: number, z: number, aroundY: number): SpawnSpot | null => probeColumn(blockAt, x, z, aroundY);
   const worldSeed = (): number => hashSeedToUint32(builder.worldTag || 'solo', 'combat');
   const combatTick = (dt: number, now: number): void => {
+    // R3227 which vertical band the child stands in (the elevator's stops, a shaft, a tower): told once per band
+    if (now - bandCheckAt > 500) {
+      bandCheckAt = now;
+      const id = getVerticalBandAtY(body.y).id;
+      if (!bandsTold.has(id)) {
+        bandsTold.set(id, body.y);
+        for (const cb of bandListeners) cb(id, body.y);
+      }
+    }
     const play = !paused && !attract && !lessonMode;
     if (lessonMode && enemies.alive > 0) enemies.clear();
     if (play) {
@@ -2485,7 +2497,9 @@ ${line(s.help)}` : line(s.text), 4000);
     if (!wasGround && body.onGround && preVy < -6) sfx.play('body.land');
     // R325 health: the highest point of this time in the air; on landing, the drop goes to the gauges (a walk the world
     // does is not the child's fall; a scene change or a teleport resets it above)
-    if (!body.onGround) fallTop = Number.isFinite(fallTop) ? Math.max(fallTop, body.y) : Math.max(preY, body.y);
+    // climbing a ladder is not a fall (R3227)
+    if (body.onLadder) fallTop = Number.NaN;
+    else if (!body.onGround) fallTop = Number.isFinite(fallTop) ? Math.max(fallTop, body.y) : Math.max(preY, body.y);
     else if (Number.isFinite(fallTop)) {
       const drop = fallTop - body.y;
       fallTop = Number.NaN;
@@ -3153,6 +3167,12 @@ ${line(s.help)}` : line(s.text), 4000);
     onDamage: (cb) => {
       damageListeners.add(cb);
       return () => damageListeners.delete(cb);
+    },
+    onBandEnter: (cb) => {
+      bandListeners.add(cb);
+      // a listener that comes after the child already stood in a band hears it too (the frame mounts a moment after the world)
+      for (const [b, y] of bandsTold) cb(b, y);
+      return () => bandListeners.delete(cb);
     },
     onEnemyDown: (cb) => {
       downListeners.add(cb);

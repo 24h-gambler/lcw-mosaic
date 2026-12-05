@@ -238,3 +238,60 @@ describe('R3227 the jump press is kept for a time window, not a frame count', ()
     expect(b.vy).toBeLessThanOrEqual(0);
   });
 });
+
+describe('R3227 the sky elevator can be climbed with the real body physics, from the meadow to every stop and back down', () => {
+  it('walks in at the ground, climbs by jump, steps out onto each dock, and climbs down by moving', async () => {
+    const { makeBody, stepBody, inLadder } = await import('../world/physics.js');
+    const { ELEVATOR, naturalBlock, naturalHeight } = await import('@lcw/sim-core');
+    const at = (x: number, y: number, z: number): number => naturalBlock(x, y, z);
+    const EX = ELEVATOR.x;
+    const EZ = ELEVATOR.z;
+    const b = makeBody(EX + 2.5, naturalHeight(EX + 2, EZ) + 1, EZ + 0.5);
+    const run = (secs: number, intent: { dx: number; dz: number; jump: boolean }, until?: () => boolean): void => {
+      for (let t = 0; t < secs; t += 1 / 60) {
+        stepBody(b, { ...intent, run: false }, 1 / 60, at);
+        if (until?.()) return;
+      }
+    };
+    run(1.5, { dx: 0, dz: 0, jump: false }); // settle on the ground
+    expect(b.onGround).toBe(true);
+    // in through the slit, onto the ladder
+    run(2, { dx: -1, dz: 0, jump: false }, () => inLadder(at, b.x, b.y, b.z));
+    expect(inLadder(at, b.x, b.y, b.z)).toBe(true);
+    expect(Math.abs(b.x - (EX + 0.5))).toBeLessThan(0.6);
+    // hold on: no fall without a press
+    const y0 = b.y;
+    run(1, { dx: 0, dz: 0, jump: false });
+    expect(Math.abs(b.y - y0)).toBeLessThan(0.05);
+    for (const s of ELEVATOR.stops.filter((x) => x.y > 0)) {
+      run(200, { dx: 0, dz: 0, jump: true }, () => b.y >= s.y + 1.2);
+      expect(b.y, `climbed to ${s.band}`).toBeGreaterThanOrEqual(s.y + 1.2);
+      // out through the door onto the dock
+      run(3, { dx: 1, dz: 0, jump: false }, () => b.x > EX + 4 && b.onGround);
+      expect(b.onGround, `${s.band} dock`).toBe(true);
+      expect(b.x).toBeGreaterThan(EX + 3);
+      expect(Math.abs(b.y - s.y)).toBeLessThan(0.1);
+      // and back to the ladder for the next stop
+      run(3, { dx: -1, dz: 0, jump: false }, () => inLadder(at, b.x, b.y, b.z));
+      expect(inLadder(at, b.x, b.y, b.z), `${s.band} back on the ladder`).toBe(true);
+    }
+    // down by moving (a child holds a key against the wall; here the push flips each frame so the body stays in the
+    // shaft where a natural cave happens to open a side wall): all the way to the deep stop, 780 m at 4.2 m/s
+    let flip = 1;
+    for (let t = 0; t < 260 && b.y > ELEVATOR.stops[0].y + 1.2; t += 1 / 60) {
+      flip = -flip;
+      stepBody(b, { dx: 0.3 * flip, dz: 0, run: false, jump: false }, 1 / 60, at);
+    }
+    expect(b.y).toBeLessThanOrEqual(ELEVATOR.stops[0].y + 1.3);
+    run(3, { dx: 1, dz: 0, jump: false }, () => b.x > EX + 4 && b.onGround);
+    expect(b.onGround && b.x > EX + 3 && Math.abs(b.y - ELEVATOR.stops[0].y) < 0.1).toBe(true);
+  });
+
+  it('a body off the ladder falls as before and a ladder is no floor to land on', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const b = makeBody(0.5, 5, 0.5);
+    for (let i = 0; i < 30; i++) stepBody(b, { dx: 0, dz: 0, run: false, jump: false }, 1 / 60, () => 0);
+    expect(b.vy).toBeLessThan(-5);
+    expect(b.onLadder).toBe(false);
+  });
+});

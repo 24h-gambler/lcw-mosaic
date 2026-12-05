@@ -6,7 +6,7 @@
  * View distance follows the device tier (docs/08 6.6: horizontal 4 / 6 / 8 chunks).
  */
 import * as THREE from 'three';
-import { CHUNK_SIZE, CubicChunk, VoxelWorld, fillNaturalChunk, naturalSurfaceChunkRange } from '@lcw/sim-core';
+import { CHUNK_SIZE, CubicChunk, VoxelWorld, bandChunkYs, fillNaturalChunk, naturalSurfaceChunkRange } from '@lcw/sim-core';
 import { PAD, meshChunk, type ChunkMesh, type GeoBuffers } from './mesher.js';
 
 interface ChunkEntry {
@@ -391,6 +391,8 @@ export class ChunkRenderer {
           }
           const [lo, hi] = naturalSurfaceChunkRange(cx, cz);
           for (let cy = lo; cy <= hi; cy++) this.track(cx, cy, cz);
+          // R3227 the bands (the elevator, islands, the station, deep halls): their chunks stream with the column too
+          for (const cy of bandChunkYs(cx, cz)) if (cy < lo || cy > hi) this.track(cx, cy, cz);
           this.naturalCols.add(col);
           added++;
         }

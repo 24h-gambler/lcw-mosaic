@@ -5,7 +5,7 @@
  * R2625: an automatic hop onto every block felt like a jump nobody pressed).
  * Pure: the block lookup is passed in.
  */
-import { TUNING } from '@lcw/sim-core';
+import { BAND_LADDER, TUNING } from '@lcw/sim-core';
 import { collideHeight } from './blocks.js';
 
 export const PLAYER_HALF_W = TUNING.character.collisionBoxMeters[0] / 2;
@@ -41,6 +41,16 @@ export function jumpWanted(held: boolean, pressedAtMs: number, nowMs: number): b
   return held || nowMs - pressedAtMs < JUMP_BUFFER_MS;
 }
 
+/** R3227 ladders (the sky elevator, bands.ts): the climbing speed (m/s). */
+export const CLIMB_SPEED = 4.2;
+
+/** Is the body in a ladder cell (its middle or its feet)? */
+export function inLadder(blockAt: BlockAt, x: number, y: number, z: number): boolean {
+  const bx = Math.floor(x);
+  const bz = Math.floor(z);
+  return blockAt(bx, Math.floor(y + 0.1), bz) === BAND_LADDER || blockAt(bx, Math.floor(y + 0.9), bz) === BAND_LADDER;
+}
+
 export interface Body {
   x: number;
   y: number;
@@ -51,6 +61,8 @@ export interface Body {
   onGround: boolean;
   /** smoothed visual y offset after a step-up, decays to 0 */
   stepOffset: number;
+  /** R3227: the body is on a ladder this step (climbing is not a fall: the engine does not count it as one) */
+  onLadder?: boolean;
 }
 
 export interface MoveIntent {
@@ -138,12 +150,19 @@ function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, 
   body.vx += (tx - body.vx) * k;
   body.vz += (tz - body.vz) * k;
 
-  if (intent.jump && body.onGround) {
-    body.vy = JUMP_SPEED;
+  // R3227 a ladder: jump climbs up, moving climbs down, standing still holds on (docs/08 7: Space is up, the stick or W/S down)
+  body.onLadder = inLadder(blockAt, body.x, body.y, body.z);
+  if (body.onLadder) {
+    body.vy = intent.jump ? CLIMB_SPEED : Math.hypot(intent.dx, intent.dz) > 0.1 ? -CLIMB_SPEED : 0;
     body.onGround = false;
+  } else {
+    if (intent.jump && body.onGround) {
+      body.vy = JUMP_SPEED;
+      body.onGround = false;
+    }
+    body.vy -= GRAVITY * dt;
+    if (body.vy < -40) body.vy = -40;
   }
-  body.vy -= GRAVITY * dt;
-  if (body.vy < -40) body.vy = -40;
 
   let stepped = false;
   // Horizontal X

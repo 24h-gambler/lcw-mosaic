@@ -181,6 +181,9 @@ export const sellOre = async (auth: FrameAuth, ore: string, n: number, said: Sai
  */
 export const combatKill = (auth: FrameAuth, enemy: string, requestId: string, f?: Fetch) =>
   call<{ ok: true; enemy: string; paid: number; drop: string | null; capped?: boolean; coins_total: number }>(auth, '/v1/combat/kill', { enemy, request_id: requestId }, f);
+/** R3227: the child stands in a vertical band for the first time (an elevator stop, a dug shaft, a tower): its enemies pay from now. */
+export const combatBand = (auth: FrameAuth, band: string, y: number, f?: Fetch) =>
+  call<{ ok: true; band: string; first: boolean }>(auth, '/v1/combat/band', { band, y: Math.round(y) }, f);
 export const combatKnockout = (auth: FrameAuth, requestId: string, f?: Fetch) =>
   call<{ ok: true; fee: number; coins_total: number }>(auth, '/v1/combat/knockout', { request_id: requestId }, f);
 

@@ -6,7 +6,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { COLOR_TOKENS as C } from '@lcw/ui';
 import { FRAME_STRINGS as F, FRAME_STRINGS_EN as E } from '../strings.js';
-import { SOCKET_NAMES, fetchItems, type ItemsView } from '../api.js';
+import { SOCKET_NAMES, fetchItems, fetchTrophies, type ItemsView, type TrophiesView } from '../api.js';
+import { ARENA_STRINGS as AR, ARENA_STRINGS_EN as ARE } from '../../world/arena-strings.js';
 import { socketThings } from './BagPanel.js';
 import { motionReduced } from '../settings.js';
 import type { MenuPanelProps } from './types.js';
@@ -181,16 +182,22 @@ function MirrorView({ look, reduceMotion }: { look: NpcLook; reduceMotion: boole
 export function MirrorPanel(props: MenuPanelProps): React.ReactElement {
   const { world, auth, fetchImpl } = props;
   const [view, setView] = useState<ItemsView | null>(null);
+  // R3227: my arena trophies (the server's count, docs/03 D9), shown with what I wear
+  const [trophies, setTrophies] = useState<TrophiesView | null>(null);
   const [look] = useState<NpcLook | null>(() => world?.getPlayerLook?.() ?? null);
   // G14 '움직임 줄이기' (falls back to the device preference)
   const [reduceMotion] = useState(() => motionReduced());
 
   useEffect(() => {
     let live = true;
-    if (auth.token)
+    if (auth.token) {
       void fetchItems(auth, fetchImpl).then((r) => {
         if (live && r.ok) setView(r.data);
       });
+      void fetchTrophies(auth, fetchImpl).then((r) => {
+        if (live && r.ok) setTrophies(r.data);
+      });
+    }
     return () => {
       live = false;
     };
@@ -219,6 +226,11 @@ export function MirrorPanel(props: MenuPanelProps): React.ReactElement {
               );
             })}
           </ul>
+          {trophies ? (
+            <p className="lcw-mirror__trophies" data-testid="mirror-trophies" style={{ marginTop: 12, fontWeight: 800 }}>
+              {AR.trophies} {ARE.trophiesN(trophies.total)}
+            </p>
+          ) : null}
           {!auth.token ? <p className="note" style={{ marginTop: 8 }}>{E.guestNote}<KoHelp of={E.guestNote} /></p> : null}
         </div>
       </div>

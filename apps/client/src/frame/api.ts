@@ -171,3 +171,18 @@ export function fetchRepairGear(auth: FrameAuth, f?: Fetch): Promise<ApiResult<R
 export function pickRepair(auth: FrameAuth, itemId: string, f?: Fetch): Promise<ApiResult<ReviewSignView>> {
   return call(auth, '/v1/review/repair/pick', { method: 'POST', body: JSON.stringify({ item_id: itemId }) }, f, (j) => (j as { sign: ReviewSignView }).sign);
 }
+
+/** R3227 arena trophies (docs/03 D9): the server's count for this child, written by the room when a round is won. */
+export interface TrophiesView {
+  total: number;
+  today: number;
+  day_cap: number;
+  wins: number;
+}
+
+export function fetchTrophies(auth: FrameAuth, f?: Fetch): Promise<ApiResult<TrophiesView>> {
+  return call(auth, '/v1/arena/trophies', undefined, f, (j) => {
+    const o = (j ?? {}) as Record<string, unknown>;
+    return { total: num(o.total), today: num(o.today), day_cap: num(o.day_cap), wins: num(o.wins) };
+  });
+}

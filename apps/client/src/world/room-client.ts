@@ -7,7 +7,7 @@
  * child plays alone, and the connection retries with a growing pause. A full room says "방이 가득 찼어요" once and
  * stops trying for a while.
  */
-import { MAX_TURN_RATE, TUNING, parseBlockRelay, predictPose } from '@lcw/sim-core';
+import { MAX_TURN_RATE, TUNING, isArenaRule, isPvpMode, parseBlockRelay, predictPose, type ArenaRule, type ArenaView, type PvpMode } from '@lcw/sim-core';
 import { GUEST_PASS_HEADER } from '@lcw/schemas';
 import { peerMotionOf } from './peer-motion.js';
 
@@ -25,10 +25,20 @@ export interface RoomSink {
   emote(id: string, e: string): void;
   /** R326: blocks someone changed in world `tag` (the receiver draws them only when it has that world open) */
   blocks?(id: string, tag: string, cells: Array<[number, number, number, number]>, furniture: Array<[number, number, number, string, number]>): void;
-  /** R326 play fighting: `from` hit `to` (d = push direction on the ground); everyone draws it, the target takes it */
-  hit?(from: string, to: string, d: readonly [number, number]): void;
+  /**
+   * R326 play fighting: `from` hit `to` (d = push direction on the ground); everyone draws it, the target takes it.
+   * R3227: an arena hit carries `arena` (half damage on the arena health, `fell` = back to the team base); the gauges
+   * take nothing then (a fall in the arena costs nothing, docs/03 D9).
+   */
+  hit?(from: string, to: string, d: readonly [number, number], arena?: { dmg: number; hp: number; fell: boolean }): void;
   /** play fighting on / off in this room (hello, and the teacher's switch) */
   pvp?(on: boolean): void;
+  /** R3227 docs/03 D9 PvP setting: off · arena_only · on (hello and every change) */
+  pvpMode?(mode: PvpMode): void;
+  /** R3227 the room's arena round (hello and every change); null = this room has no arena (a lesson room) */
+  arena?(view: ArenaView | null): void;
+  /** R3227 a voice skill in an arena round, judged by the room (everyone draws it) */
+  skill?(s: { from: string; to: string | null; verb: string; grade: string; dmg: number | null; hp: number | null; fell: boolean }): void;
   /** the client hands the world its way back to the room (hits); null when the client stops */
   bind?(out: RoomOut | null): void;
   full(cap: number): void;
@@ -43,6 +53,35 @@ export interface RoomOut {
   hit(to: string): void;
   /** false: the room is not connected, nothing was sent */
   setPvp(on: boolean): boolean;
+  /** R3227 the PvP setting (a seated child in a family room, or the teacher); false = not sent */
+  setPvpMode?(mode: PvpMode): boolean;
+  /** R3227 arena lobby (G13): enter, leave, pick a rule, ready; false = not sent */
+  arena?(a: ArenaAction): boolean;
+  /** R3227 the words of a voice skill in an arena round (the room matches them and judges the hit); false = not sent */
+  skill?(to: string | null, text: string): boolean;
+}
+
+/** R3227 what the lobby (G13) asks the room */
+export type ArenaAction = { a: 'lobby' } | { a: 'leave' } | { a: 'rule'; r: ArenaRule } | { a: 'ready'; on: boolean };
+
+/** A room's arena frame read safely (anything malformed is no arena view). */
+export function parseArenaView(f: unknown): ArenaView | null {
+  const v = f as Partial<ArenaView> | null;
+  if (!v || typeof v !== 'object' || !isArenaRule(v.rule) || !Array.isArray(v.ps) || !Array.isArray(v.sc)) return null;
+  if (!['idle', 'lobby', 'count', 'round', 'done'].includes(String(v.ph))) return null;
+  return {
+    ph: v.ph!,
+    rule: v.rule,
+    at: Number(v.at) || 0,
+    end: Number(v.end) || 0,
+    now: Number(v.now) || 0,
+    sc: [Number(v.sc[0]) || 0, Number(v.sc[1]) || 0],
+    fl: { a: typeof v.fl?.a === 'string' ? v.fl.a : null, b: typeof v.fl?.b === 'string' ? v.fl.b : null },
+    ps: v.ps
+      .filter((p): p is ArenaView['ps'][number] => Array.isArray(p) && typeof p[0] === 'string')
+      .map((p) => [String(p[0]), String(p[1] ?? ''), p[2] === 'a' || p[2] === 'b' ? p[2] : '', p[3] ? 1 : 0, Number(p[4]) || 0, Number(p[5]) || 0]),
+    res: v.res ? { win: v.res.win === 'a' || v.res.win === 'b' || v.res.win === 'draw' ? v.res.win : null, sc: [Number(v.res.sc?.[0]) || 0, Number(v.res.sc?.[1]) || 0], tro: Number(v.res.tro) || 0 } : null
+  };
 }
 
 interface SocketLike {
@@ -297,6 +336,8 @@ export class RoomClient {
         }
         sink.hello(String(f.you), peers);
         sink.pvp?.(f.pvp !== false);
+        sink.pvpMode?.(isPvpMode(f.pvpMode) ? f.pvpMode : f.pvp !== false ? 'on' : 'off');
+        sink.arena?.(f.arena ? parseArenaView(f.arena) : null);
         this.lastSent = null;
         this.tickPose();
         break;
@@ -336,11 +377,29 @@ export class RoomClient {
       }
       case 'h': {
         const d = Array.isArray(f.d) && typeof f.d[0] === 'number' && typeof f.d[1] === 'number' ? ([f.d[0], f.d[1]] as const) : ([0, 0] as const);
-        sink.hit?.(String(f.from), String(f.to), d);
+        if (typeof f.dmg === 'number') sink.hit?.(String(f.from), String(f.to), d, { dmg: f.dmg, hp: Number(f.hp) || 0, fell: f.fell === true });
+        else sink.hit?.(String(f.from), String(f.to), d);
         break;
       }
       case 'pvp':
         sink.pvp?.(f.on !== false);
+        sink.pvpMode?.(isPvpMode(f.mode) ? f.mode : f.on !== false ? 'on' : 'off');
+        break;
+      case 'arena': {
+        const v = parseArenaView(f);
+        if (v) sink.arena?.(v);
+        break;
+      }
+      case 'vs':
+        sink.skill?.({
+          from: String(f.from),
+          to: typeof f.to === 'string' ? f.to : null,
+          verb: String(f.v ?? ''),
+          grade: String(f.g ?? ''),
+          dmg: typeof f.dmg === 'number' ? f.dmg : null,
+          hp: typeof f.hp === 'number' ? f.hp : null,
+          fell: f.fell === true
+        });
         break;
       case 'pong':
         if (typeof f.c === 'number') this.rttMs = Math.round(this.now - f.c);
@@ -469,6 +528,26 @@ export class RoomClient {
   setPvp(on: boolean): boolean {
     if (this.ws?.readyState !== 1) return false;
     this.ws.send(JSON.stringify({ t: 'pvp', on }));
+    return true;
+  }
+
+  setPvpMode(mode: PvpMode): boolean {
+    if (this.ws?.readyState !== 1 || !isPvpMode(mode)) return false;
+    this.ws.send(JSON.stringify({ t: 'pvp', mode }));
+    return true;
+  }
+
+  arena(a: ArenaAction): boolean {
+    if (this.ws?.readyState !== 1) return false;
+    this.ws.send(JSON.stringify({ t: 'ar', ...a }));
+    return true;
+  }
+
+  /** the room's message limit (maxMsgBytes) bounds the words: a long transcript is cut, never dropped whole */
+  skill(to: string | null, text: string): boolean {
+    if (this.ws?.readyState !== 1) return false;
+    const x = text.slice(0, 160);
+    this.ws.send(JSON.stringify(to ? { t: 'vs', to, x } : { t: 'vs', x }));
     return true;
   }
 

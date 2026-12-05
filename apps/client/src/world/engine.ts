@@ -6,6 +6,9 @@ import * as THREE from 'three';
 import { drawState } from './draw-state.js';
 import { BK, TRADE_COUNTER, TUNING, VoxelWorld, armourSum, getVerticalBandAtY, AIRLOCK, HAZARD_SUIT, bandHazard, hashSeedToUint32, hitOnChild, hitOnEnemy, hpToPct, lootChestAt, mineTierOf, parseRef, pickTier, planSpawns, skillEffect, skillReady, structureAt, dungeonGuards, toolBreakSeconds, weaponInHand, weaponKit, effectiveHeld, wearKeyOf, type ItemRef, type PlotOp, type SpawnSpot } from '@lcw/sim-core';
 import { recognizeVoiceSkill } from '@lcw/converse';
+import { arenaBase, arenaSkillReach, type ArenaTeam, type ArenaView, type PvpMode } from '@lcw/sim-core';
+import { ArenaProps } from './arena-props.js';
+import { ARENA_STRINGS as AR, ruleName, teamName } from './arena-strings.js';
 import { EnemyField, enemyHeight, enemyRadius, floorFrom, probeColumn, inTownMap, type Enemy } from './combat.js';
 import { createBrowserSpeechEngine, type SpeechSession } from '../dialog/speech.js';
 import type { BuildAccess, CreateWorldOptions, DirectorEventKind, GraphicsSettings, NpcRef, RoomCheckInfo, SceneId, WorldHandle, WorldStats, WorldTier } from './api.js';
@@ -443,6 +446,9 @@ export async function createWorldEngine(opts: CreateWorldOptions): Promise<World
   scene.add(storefronts.root);
   const wayfinder = new Wayfinder(hud.root);
   scene.add(wayfinder.beam);
+  // R3227 the arena field east of the plaza (docs/03 D9, G13): a gate, two team flags, corner posts — props, no blocks
+  const arenaProps = new ArenaProps((x, z) => standHeight(world, x, z));
+  scene.add(arenaProps.root);
   {
     const topColor = new Map<number, readonly [number, number, number] | null>();
     const colorOf = (id: number): readonly [number, number, number] | null => {
@@ -606,7 +612,7 @@ ${line(s.help)}` : line(s.text), 4000);
   /** the scene spot the child is at (within VISIT_R), however they got there: a new one starts a new visit */
   let visitScene: SceneId | null = null;
   /** For the real-play check (getStats().interact / motion): talks opened by E, by a click or tap, jumps and climbs */
-  const counts = { talkE: 0, talkTap: 0, jumps: 0, unpressedJumps: 0, autoClimbs: 0, passerTaps: 0, sips: 0, hitsSent: 0, hitsTaken: 0 };
+  const counts = { talkE: 0, talkTap: 0, jumps: 0, unpressedJumps: 0, autoClimbs: 0, passerTaps: 0, sips: 0, hitsSent: 0, hitsTaken: 0, arenaHitsTaken: 0, arenaSkills: 0, arenaFalls: 0, arenaWarps: 0 };
   let promptOn = false;
   /** when the child last turned the view by hand (ms): the walk's view pull and arrival turn wait for it */
   let lookAt = -Infinity;
@@ -1150,6 +1156,85 @@ ${line(s.help)}` : line(s.text), 4000);
   let myHitShieldUntil = 0;
   const hitListeners = new Set<(from: string) => void>();
   let pvpToldAt = -1e9;
+  // R3227 arena (docs/03 D9, G13): the room's round as it last told it, the PvP setting, and who listens (the lobby)
+  let pvpMode: PvpMode = 'on';
+  let arenaView: ArenaView | null = null;
+  /** arenaView.now - Date.now() when it came: the round clock on this screen without a shared clock */
+  let arenaSkew = 0;
+  let arenaHp: number = TUNING.arena.maxHp;
+  let arenaGateNear = false;
+  const arenaListeners = new Set<() => void>();
+  const gateListeners = new Set<(e: { near: boolean; open: boolean }) => void>();
+  const arenaTeamOf = (id: string): ArenaTeam | null => {
+    const p = arenaView?.ps.find((q) => q[0] === id);
+    return p && p[2] ? p[2] : null;
+  };
+  const tellArena = (): void => {
+    for (const cb of arenaListeners) cb();
+  };
+  /** back to my team's base (a round starts, or I fell): a little to the side by my place in the list, facing the field */
+  const arenaWarp = (team: ArenaTeam): void => {
+    const b = arenaBase(team);
+    const i = Math.max(0, arenaView?.ps.filter((p) => p[2] === team).findIndex((p) => p[0] === myRoomId) ?? 0);
+    const z = b.z + ((i % 4) - 1.5) * 1.6;
+    const x = b.x + (team === 'a' ? -1.5 : 1.5);
+    body.x = x;
+    body.z = z;
+    body.y = standHeight(world, x, z);
+    body.vx = body.vy = body.vz = 0;
+    playerYaw = camYaw = Math.atan2(TUNING.arena.field.x - x, 0);
+    counts.arenaWarps++;
+  };
+  /** the room says a hit or a skill took my arena health (the push and the red edge; the gauges take nothing) */
+  const arenaHurtMe = (from: string, hp: number, fell: boolean, d: readonly [number, number] | null): void => {
+    arenaHp = hp;
+    counts.arenaHitsTaken++;
+    if (!paused && !attract && !disposed && d) {
+      body.vx += d[0] * TUNING.gauges.pvpKnockback;
+      body.vz += d[1] * TUNING.gauges.pvpKnockback;
+      if (body.onGround) body.vy = TUNING.gauges.pvpKnockUp;
+    }
+    hud.hurt();
+    sfx.play('body.land', { pitch: 4 });
+    if (fell) {
+      counts.arenaFalls++;
+      const team = arenaTeamOf(myRoomId);
+      if (team) arenaWarp(team);
+      hud.notice(AR.fell, 3000);
+    }
+    void from;
+    tellArena();
+  };
+  /** a new view from the room: announce what changed, put me at my base when a round starts, colour the plates */
+  const arenaOnView = (view: ArenaView | null): void => {
+    const before = arenaView;
+    arenaView = view;
+    if (view) arenaSkew = view.now - Date.now();
+    const team = arenaTeamOf(myRoomId);
+    if (view && team) {
+      const mine = view.ps.find((p) => p[0] === myRoomId);
+      if (mine) arenaHp = mine[4];
+      if (view.ph === 'round' && before?.ph !== 'round') {
+        arenaWarp(team);
+        hud.notice(AR.roundGo(ruleName(view.rule)), 3000);
+      }
+      if (view.ph === 'round' && before?.ph === 'round') {
+        for (const t of ['a', 'b'] as const) {
+          if (view.fl[t] && !before.fl[t]) hud.notice(AR.flagTaken(teamName(t)), 2500);
+          else if (!view.fl[t] && before.fl[t]) hud.notice(view.sc[0] + view.sc[1] > before.sc[0] + before.sc[1] ? AR.point(teamName(t === 'a' ? 'b' : 'a')) : AR.flagHome(teamName(t)), 2500);
+        }
+      }
+      if (view.ph === 'done' && before?.ph === 'round' && view.res) {
+        const w = view.res.win;
+        hud.notice(w === 'a' || w === 'b' ? AR.win(teamName(w)) : w === 'draw' ? AR.draw : AR.stopped, 5000);
+      }
+    }
+    if (!view || view.ph !== 'round') arenaHp = TUNING.arena.maxHp;
+    // team colours on the plates while a round is set (count, round, result)
+    const teamed = view && (view.ph === 'count' || view.ph === 'round' || view.ph === 'done');
+    for (const p of peers.placed()) peers.setTeam(p.id, teamed ? arenaTeamOf(p.id) : null);
+    tellArena();
+  };
   const peerAt = (cx: number, cy: number): string | null => (peers.count === 0 ? null : peers.pick(rayAt(cx, cy), body, TUNING.multi.hitPickM));
   let lastHitSentAt = -Infinity;
   /** a little over the room's gap, so network jitter never lands a sent hit inside it (swing shown, hit dropped) */
@@ -1167,10 +1252,28 @@ ${line(s.help)}` : line(s.text), 4000);
     const f = peers.placed().find((q) => q.id === id);
     return f && Math.hypot(f.x - body.x, f.z - body.z) < Math.hypot(n.pos.x - body.x, n.pos.z - body.z) ? id : null;
   };
+  /**
+   * R3227 docs/03 D9: may a swing at this person go to the room? The room decides again (sim-core hitVerdict); this
+   * only keeps the socket quiet and tells the child why not (the setting, the arena round, the talk rule).
+   */
+  const swingWhyNot = (id: string): string | null => {
+    const mine = arenaTeamOf(myRoomId);
+    const theirs = arenaTeamOf(id);
+    if (pvpMode === 'off') return W.pvpOff;
+    if (arenaView?.ph === 'round' && (mine || theirs)) {
+      if (!mine || !theirs) return AR.inRoundOther;
+      if (mine === theirs) return '';
+      if (arenaView.rule === 'talk') return AR.talkOnly;
+      return null;
+    }
+    if (pvpMode === 'arena_only') return AR.pvpArenaOnly;
+    return pvpOn ? null : W.pvpOff;
+  };
   const tryHit = (id: string): void => {
     hands.swing();
-    if (!pvpOn) {
-      if (performance.now() - pvpToldAt > PVP_TOLD_GAP_MS) hud.notice(W.pvpOff);
+    const why = swingWhyNot(id);
+    if (why !== null) {
+      if (why && performance.now() - pvpToldAt > PVP_TOLD_GAP_MS) hud.notice(why);
       pvpToldAt = performance.now();
       return;
     }
@@ -1436,7 +1539,24 @@ ${line(s.help)}` : line(s.text), 4000);
       const dz = e.z - body.z;
       return Math.hypot(dx, dz) <= reach + enemyRadius(e.kind) && Math.abs(wrapAngle(Math.atan2(dx, dz) - viewYaw())) < 1.2;
     });
-  const castSkill = (text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean } => {
+  /** R3227: the other team's player a skill aims at (the nearest in front within the skill's reach), or null */
+  const arenaSkillTarget = (grade: 'word' | 'phrase' | 'sentence'): string | null => {
+    const mine = arenaTeamOf(myRoomId);
+    let best: string | null = null;
+    let bestD = arenaSkillReach(grade) - 0.5;
+    for (const p of peers.placed()) {
+      const t = arenaTeamOf(p.id);
+      if (!t || t === mine) continue;
+      const dx = p.x - body.x;
+      const dz = p.z - body.z;
+      const d = Math.hypot(dx, dz);
+      if (d > bestD || Math.abs(wrapAngle(Math.atan2(dx, dz) - viewYaw())) > 1.2) continue;
+      bestD = d;
+      best = p.id;
+    }
+    return best;
+  };
+  const castSkill = (text: string): { cast: boolean; verb?: string; grade?: string; power?: number; targets?: number; wait?: boolean; arena?: boolean } => {
     const m = recognizeVoiceSkill(text);
     const sk = m.matched && m.verb && m.grade ? { verb: m.verb, grade: m.grade } : null;
     if (!sk) {
@@ -1451,6 +1571,17 @@ ${line(s.help)}` : line(s.text), 4000);
     }
     lastSkillAt = now;
     combatCounts.skills++;
+    // R3227 in an arena round the words go to the room: it matches them again and judges grade, reach and damage
+    // (docs/03 D9 "말로만 싸우기"); the burst shows here at once, the hit comes back from the room for everyone
+    if (arenaView?.ph === 'round' && arenaTeamOf(myRoomId)) {
+      const target = ['heal', 'shield', 'jump', 'light', 'hide'].includes(sk.verb) ? null : arenaSkillTarget(sk.grade);
+      const sent = roomOut?.skill?.(target, text) ?? false;
+      effects.burst(body.x, body.y + 1.2, body.z, new THREE.Color(sk.verb === 'heal' ? 0x6fe08a : 0x9ad8ff), sk.grade === 'sentence' ? 40 : 22, 4, 0.14, 0.9);
+      hands.swing();
+      if (sk.verb === 'jump') body.vy = Math.min(14, 8 + TUNING.combat.voiceSkillMultiplier[sk.grade] * 2);
+      counts.arenaSkills++;
+      return { cast: sent, verb: sk.verb, grade: sk.grade, targets: target ? 1 : 0, arena: true };
+    }
     const fx = skillEffect(sk, weaponInHand(heldNow()));
     const targets = skillTargets(fx.reachM);
     const col = new THREE.Color(({ freeze: 0x9ad8ff, burn: 0xff8a3a, push: 0xffffff, pull: 0xc9a0ff, heal: 0x6fe08a, shield: 0x7ab8ff, jump: 0xfff3a0, light: 0xffe08a, call: 0xffa0d0, break: 0xb0b0b0, slow: 0x8fa8ff, hide: 0x7a7a8c } as Record<string, number>)[sk.verb] ?? 0xffffff);
@@ -1849,6 +1980,11 @@ ${line(s.help)}` : line(s.text), 4000);
     // the townsperson in talk reach first (a lesson NPC with a classmate in front of it stays a talk), then a friend
     const n = nearNpc ?? npcAt(viewW / 2, viewH / 2);
     if (!n) {
+      // R3227: standing at the arena gate, E (or the talk button) opens the lobby (G13)
+      if (arenaGateNear) {
+        for (const cb of gateListeners) cb({ near: true, open: true });
+        return;
+      }
       const friend = peerAt(viewW / 2, viewH / 2);
       if (friend) return openTrade(friend);
       const shelf = counterAt(viewW / 2, viewH / 2);
@@ -2710,6 +2846,18 @@ ${line(s.help)}` : line(s.text), 4000);
       hud.placePlate(p.sx, p.sy, p.vis && camMode !== 'first');
     }
     if (peers.count > 0) peers.update(dt, project, viewDistance, player.root.position, true);
+    // R3227 the arena: a carried flag rides on its carrier, the gate offers the lobby when the child stands at it
+    if (arenaView) {
+      for (const t of ['a', 'b'] as const) {
+        const id = arenaView.ph === 'round' ? arenaView.fl[t] : null;
+        arenaProps.setFlag(t, !id ? null : id === myRoomId ? { x: body.x, y: body.y, z: body.z } : peers.posOf(id));
+      }
+    }
+    const nearGate = !lessonMode && Math.hypot(body.x - TUNING.arena.gate.x, body.z - TUNING.arena.gate.z) <= TUNING.arena.gate.reachM;
+    if (nearGate !== arenaGateNear) {
+      arenaGateNear = nearGate;
+      for (const cb of gateListeners) cb({ near: nearGate, open: false });
+    }
     if (now < asideUntil && peers.count > 0 && !paused && !attract && autopilot.length === 0) stepAsideIfOnPeer();
     hud.flushBubbles();
     // R2625 ⑤: the talk prompt stays for the NPC to talk to next and for NPCs not met yet in this visit; one already
@@ -3164,6 +3312,19 @@ ${line(s.help)}` : line(s.text), 4000);
       return () => pvpListeners.delete(cb);
     },
     roomPvp: () => pvpOn,
+    onArena: (cb) => {
+      const call = (): void => cb({ inRoom: roomOut !== null && myRoomId !== '', me: myRoomId || null, mode: pvpMode, view: arenaView, skewMs: arenaSkew, hp: arenaHp, lesson: lessonMode });
+      arenaListeners.add(call);
+      call();
+      return () => arenaListeners.delete(call);
+    },
+    arenaAct: (a) => roomOut?.arena?.(a) ?? false,
+    setRoomPvpMode: (m) => roomOut?.setPvpMode?.(m) ?? false,
+    onArenaGate: (cb) => {
+      gateListeners.add(cb);
+      cb({ near: arenaGateNear, open: false });
+      return () => gateListeners.delete(cb);
+    },
     onFall: (cb) => {
       fallListeners.add(cb);
       return () => fallListeners.delete(cb);
@@ -3322,7 +3483,47 @@ ${line(s.help)}` : line(s.text), 4000);
         pvpMine = false;
         pvpOn = on;
       },
-      hit(from, to, d) {
+      pvpMode(mode) {
+        if (mode === pvpMode) return;
+        pvpMode = mode;
+        tellArena();
+      },
+      arena(view) {
+        arenaOnView(view);
+      },
+      skill(sk) {
+        // R3227 a voice skill the room judged: a burst at the caster, the hit on the target (the arena health only)
+        const at = sk.from === myRoomId ? { x: body.x, y: body.y, z: body.z } : peers.posOf(sk.from);
+        if (at && sk.from !== myRoomId) effects.burst(at.x, at.y + 1.2, at.z, new THREE.Color(sk.verb === 'heal' ? 0x6fe08a : 0x9ad8ff), sk.grade === 'sentence' ? 40 : 22, 4, 0.14, 0.9);
+        if (sk.from === myRoomId && sk.hp !== null && sk.to === null) arenaHp = sk.hp;
+        if (!sk.to || sk.dmg === null) return;
+        if (sk.to !== myRoomId) {
+          peers.hurt(sk.to);
+          return;
+        }
+        arenaHurtMe(sk.from, sk.hp ?? arenaHp, sk.fell, null);
+        if (sk.verb === 'push' || sk.verb === 'pull') {
+          const src = peers.posOf(sk.from);
+          if (src) {
+            const dx = body.x - src.x;
+            const dz = body.z - src.z;
+            const dd = Math.hypot(dx, dz) || 1;
+            const k = (sk.verb === 'push' ? 1 : -1) * TUNING.gauges.pvpKnockback;
+            body.vx += (dx / dd) * k;
+            body.vz += (dz / dd) * k;
+          }
+        }
+      },
+      hit(from, to, d, arena) {
+        if (arena) {
+          // R3227 an arena hit: half damage on the arena health, never the gauges (a fall costs nothing)
+          if (to !== myRoomId) {
+            peers.hurt(to);
+            return;
+          }
+          arenaHurtMe(from, arena.hp, arena.fell, d);
+          return;
+        }
         if (to !== myRoomId) {
           peers.hurt(to);
           // the teacher is drawn as the world's teacher figure: it hops too (R2861①)
@@ -3370,6 +3571,8 @@ ${line(s.help)}` : line(s.text), 4000);
       reset() {
         peers.clear();
         syncTeacherFigure();
+        // R3227: the next hello brings the arena again (a closed socket is no room, no round on this screen)
+        if (arenaView) arenaOnView(null);
       }
     },
     whereNow() {
@@ -3511,6 +3714,13 @@ ${line(s.help)}` : line(s.text), 4000);
           hitsTaken: counts.hitsTaken,
           pointerLocked: locked(),
           pvp: pvpOn,
+          pvpMode,
+          arena: arenaView ? { ph: arenaView.ph, rule: arenaView.rule, team: arenaTeamOf(myRoomId), hp: arenaHp, sc: arenaView.sc, people: arenaView.ps.length } : null,
+          arenaGateNear,
+          arenaHitsTaken: counts.arenaHitsTaken,
+          arenaSkills: counts.arenaSkills,
+          arenaFalls: counts.arenaFalls,
+          arenaWarps: counts.arenaWarps,
           camMode
         },
         npcView: [...npcs.values()]

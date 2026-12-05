@@ -6603,10 +6603,21 @@
     },
     {
       "id": "fight",
-      "status": "planned",
+      "status": "live",
       "owner": "world",
-      "evidence": "전투·던전·음성 스킬 코드 없음(packages/sim-core/src/domains.ts 표만)",
-      "tests": []
+      "evidence": "packages/sim-core/src/combat.ts · apps/edge/src/combat.ts(/v1/combat/kill·knockout 서버 장부) · packages/sim-core/src/arena.ts(아레나 3규칙·트로피) — 운영 398c202 실화면: 슬라임 처치 코인, 아레나 말로만 싸우기 한 판 트로피 +3",
+      "tests": [
+        "apps/edge/src/__tests__/combat-r3227.test.ts::a kill pays the drop once per request id; a resend and a changed enemy do not pay twice",
+        "packages/sim-core/src/__tests__/arena-r3227.test.ts::an arena swing is the practice sword at half damage; skills are 2 / 3 / 5 of 20"
+      ],
+      "route": "/world/",
+      "e2e": {
+        "route": "/world/",
+        "expect": [
+          "canvas",
+          "text:지금 할 일"
+        ]
+      }
     },
     {
       "id": "earn",
@@ -6660,24 +6671,44 @@
     },
     {
       "id": "mine",
-      "status": "planned",
+      "status": "building",
       "owner": "world",
-      "evidence": "채굴·광산 장면 없음",
+      "evidence": "packages/sim-core/src/bands.ts 광산 밴드의 던전(계단·방 셋·지키는 적·상자) — 운영 398c202 실화면: 던전 방(전갈). 광석을 캐서 파는 일(채굴·환전)은 docs/03 벌기와 함께",
       "tests": []
     },
     {
       "id": "sky_island",
-      "status": "planned",
+      "status": "live",
       "owner": "world",
-      "evidence": "하늘섬(수직 밴드) 없음",
-      "tests": []
+      "evidence": "packages/sim-core/src/bands.ts 하늘섬(96..285 m)·하늘 정류장 — 운영 398c202 실화면: 엘리베이터 사다리로 하늘 정류장·하늘섬(구름 해파리)",
+      "tests": [
+        "packages/sim-core/src/__tests__/bands-r3227.test.ts::sky islands float in 96..285 m with grass on top and open air over it"
+      ],
+      "route": "/world/",
+      "e2e": {
+        "route": "/world/",
+        "expect": [
+          "canvas",
+          "text:지금 할 일"
+        ]
+      }
     },
     {
       "id": "space_station",
-      "status": "planned",
+      "status": "live",
       "owner": "world",
-      "evidence": "우주 정거장(수직 밴드) 없음",
-      "tests": []
+      "evidence": "packages/sim-core/src/bands.ts 정거장 선체·도킹 통로·심우주 — 운영 398c202 실화면: 정거장 안(고장 난 드론), 우주 진공",
+      "tests": [
+        "packages/sim-core/src/__tests__/bands-r3227.test.ts::the station is a hull with a way in: the tube from the dock reaches the hull door, and the hall inside is clear"
+      ],
+      "route": "/world/",
+      "e2e": {
+        "route": "/world/",
+        "expect": [
+          "canvas",
+          "text:지금 할 일"
+        ]
+      }
     },
     {
       "id": "friends_pass",

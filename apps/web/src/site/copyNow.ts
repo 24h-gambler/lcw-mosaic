@@ -52,8 +52,8 @@ function tail(text: string): string {
 
 export const LANDING_NOW = {
   heroBody: {
-    needs: ['fight', 'explore_regions', 'craft_gear'] as const,
-    now: '카페에서 주문하고, 상점에서 바꾸고, 내 땅에 집을 지을 때 영어로 말합니다. 더 좋은 문장이 더 좋은 값이 됩니다.'
+    needs: ['explore_regions', 'craft_gear'] as const,
+    now: '대본 없이 마을 이웃·친구에게 영어로 아무 말이나 걸어요. 주문하고, 흥정하고, 짓고, 몬스터와 싸울 때도 말한 문장이 물건과 장비가 됩니다.'
   },
   step1Body: {
     needs: ['craft_gear'] as const,
@@ -67,9 +67,9 @@ export const LANDING_NOW = {
   },
   step3Body: {
     needs: ['mine', 'sky_island', 'space_station'] as const,
-    now: '광장에서 카페, 상점, 내 땅까지 걸어서 가요. 광산·하늘섬·우주 정거장은 만드는 중이에요.'
+    now: '광장에서 카페, 상점, 내 땅까지 걸어가고, 엘리베이터 사다리를 타면 하늘섬과 우주 정거장, 땅 아래 던전까지 가요. 광석 캐서 파는 일은 만드는 중이에요.'
   },
-  step3En: { needs: ['mine', 'sky_island', 'space_station'] as const, now: 'plaza · cafe · shop · my plot' },
+  step3En: { needs: ['mine', 'sky_island', 'space_station'] as const, now: 'plaza · cafe · shop · my plot · sky island · space station' },
   dialogBody: { needs: ['jetpack', 'craft_gear'] as const, now: '같은 꿀차도 문장에 따라 값이 달라져요. 문장을 눌러 들어 보세요.' },
   dialogOffers: { needs: ['jetpack', 'craft_gear'] as const, now: CAFE_OFFERS_NOW },
   playerDoorBody: {

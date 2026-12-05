@@ -76,7 +76,9 @@ describe('W01 first screen', () => {
   it('shows the one-line title, the captioned real-game clip, both entrances and the try CTA', () => {
     const html = render('/');
     expect(html).toContain('말하면 생기는 세계');
-    expect(html).toContain('영어로 말해야 물건이 생기는 3D 블록 월드');
+    // R3227: the first screen says what LCW is for: talking freely in a world, not a lesson
+    expect(html).toContain('마을 이웃·친구와 영어로 자유롭게 말하는 3D 블록 월드');
+    expect(html).not.toContain('과외');
     expect(html).toContain('data-testid="clip-hero-cafe"');
     // the clip waits until it is on screen: poster only, no video bytes on first load (docs/14 §11)
     expect(html).toContain('preload="none"');

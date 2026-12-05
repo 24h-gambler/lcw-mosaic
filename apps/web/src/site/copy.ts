@@ -372,7 +372,8 @@ export const PRICING = {
   ],
   monthly: '월',
   yearly: '연',
-  tutoringPlan: '과외 패키지는 과외비에 좌석과 수업 창문, 수업 리포트가 포함돼요. 과외비는 선생님이 정합니다.',
+  // R3227: the plans above are the product; lessons with a teacher are an optional extra, said once and plainly
+  tutoringPlan: '선택: 선생님과 하는 수업을 따로 받으면 그 수업비에 좌석과 수업 창문, 수업 리포트가 함께 들어가요. 수업비는 선생님이 정합니다.',
   promises: ['모든 좌석은 전 기능', REFUND_RULE.short, 'Duo는 가족이 아니어도 됩니다'],
   refundTitle: '환불과 해지',
   refundRows: [

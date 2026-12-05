@@ -73,7 +73,7 @@ export type ShopError =
   | 'ore_cap'
   /** R3227 repair: nothing to fix */
   | 'not_worn';
-export type ShopResult<T> = { ok: true; data: T } | { ok: false; error: ShopError; need?: number; missing?: Array<[number, number]> };
+export type ShopResult<T> = { ok: true; data: T } | { ok: false; error: ShopError; need?: number; missing?: Array<[number, number]>; /** the server's own error code and HTTP status, and how long it asks to wait (R3227 combat claims retry on them) */ code?: string; status?: number; retryMs?: number };
 const REFUSALS: Record<string, ShopError> = {
   short_of_coins: 'short_of_coins',
   not_done: 'not_done',
@@ -103,13 +103,13 @@ async function call<T>(auth: FrameAuth, path: string, body: unknown | undefined,
   if (res.status === 403 && auth.kind === 'child' && (await noteSeatResponse(res))) return { ok: false, error: 'seat' };
   if (res.status === 401 || res.status === 403) return { ok: false, error: 'auth' };
   const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-  if (res.status === 404) return { ok: false, error: 'not_found' };
+  if (res.status === 404) return { ok: false, error: 'not_found', code: typeof j.error === 'string' ? j.error : undefined, status: 404 };
   if (res.status === 422 && j.error === 'say_it_again') return { ok: false, error: 'say_again' };
   if (res.status === 409) {
     const error: ShopError = REFUSALS[String(j.error)] ?? 'closed';
-    return { ok: false, error, ...(typeof j.need === 'number' ? { need: j.need } : {}), ...(Array.isArray(j.missing) ? { missing: j.missing as Array<[number, number]> } : {}) };
+    return { ok: false, error, status: 409, ...(typeof j.error === 'string' ? { code: j.error } : {}), ...(typeof j.need === 'number' ? { need: j.need } : {}), ...(Array.isArray(j.missing) ? { missing: j.missing as Array<[number, number]> } : {}) };
   }
-  if (!res.ok) return { ok: false, error: 'server' };
+  if (!res.ok) return { ok: false, error: 'server', status: res.status, ...(typeof j.error === 'string' ? { code: j.error } : {}), ...(typeof j.retry_ms === 'number' ? { retryMs: j.retry_ms } : {}) };
   return { ok: true, data: j as T };
 }
 

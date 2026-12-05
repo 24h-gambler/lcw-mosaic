@@ -11,3 +11,4 @@ export * from './plot.js';
 export * from './craft.js';
 export * from './room.js';
 export * from './combat.js';
+export * from './bands.js';

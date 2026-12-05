@@ -5,7 +5,7 @@
  * R2625: an automatic hop onto every block felt like a jump nobody pressed).
  * Pure: the block lookup is passed in.
  */
-import { TUNING } from '@lcw/sim-core';
+import { BAND_LADDER, TUNING } from '@lcw/sim-core';
 import { collideHeight } from './blocks.js';
 
 export const PLAYER_HALF_W = TUNING.character.collisionBoxMeters[0] / 2;
@@ -29,6 +29,28 @@ export const STEP_UP_MAX = 1.05;
 /** Without auto jump: stairs, slabs and paths only (a slab on a path is 0.6 up; a whole block never). */
 export const STEP_UP_SMALL = 0.65;
 
+/** A jump press still counts this long (ms of the clock, not frames) after it began, until the body is off the ground. */
+export const JUMP_BUFFER_MS = 160;
+
+/**
+ * Does the child want to jump this frame: the jump control is held, or it was pressed within JUMP_BUFFER_MS of now. On a
+ * slow device a tap can begin and end between two frames (5 fps = 200 ms a frame), so a held flag alone loses it. The
+ * buffer is a time window: a frame that comes after the window sees no press; a press repeated by the key (held) is `held`.
+ */
+export function jumpWanted(held: boolean, pressedAtMs: number, nowMs: number): boolean {
+  return held || nowMs - pressedAtMs < JUMP_BUFFER_MS;
+}
+
+/** R3227 ladders (the sky elevator, bands.ts): the climbing speed (m/s). */
+export const CLIMB_SPEED = 4.2;
+
+/** Is the body in a ladder cell (its middle or its feet)? */
+export function inLadder(blockAt: BlockAt, x: number, y: number, z: number): boolean {
+  const bx = Math.floor(x);
+  const bz = Math.floor(z);
+  return blockAt(bx, Math.floor(y + 0.1), bz) === BAND_LADDER || blockAt(bx, Math.floor(y + 0.9), bz) === BAND_LADDER;
+}
+
 export interface Body {
   x: number;
   y: number;
@@ -39,6 +61,12 @@ export interface Body {
   onGround: boolean;
   /** smoothed visual y offset after a step-up, decays to 0 */
   stepOffset: number;
+  /** R3227: the body is on a ladder this step (climbing is not a fall: the engine does not count it as one) */
+  onLadder?: boolean;
+  /** R3227: the feet y of the last step on the ground, the highest y since, and how high the last stay in the air went — kept every physics step (1/120 s), not every frame */
+  baseY?: number;
+  peakY?: number;
+  lastRise?: number;
 }
 
 export interface MoveIntent {
@@ -117,6 +145,7 @@ export function stepBody(
 }
 
 function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, pushers: readonly Pusher[], stepMax: number): boolean {
+  const airBefore = !body.onGround;
   const speed = intent.run ? TUNING.world.sprintSpeedMps : TUNING.world.walkSpeedMps;
   const len = Math.hypot(intent.dx, intent.dz);
   const tx = len > 1 ? (intent.dx / len) * speed : intent.dx * speed;
@@ -126,12 +155,19 @@ function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, 
   body.vx += (tx - body.vx) * k;
   body.vz += (tz - body.vz) * k;
 
-  if (intent.jump && body.onGround) {
-    body.vy = JUMP_SPEED;
+  // R3227 a ladder: jump climbs up, moving climbs down, standing still holds on (docs/08 7: Space is up, the stick or W/S down)
+  body.onLadder = inLadder(blockAt, body.x, body.y, body.z);
+  if (body.onLadder) {
+    body.vy = intent.jump ? CLIMB_SPEED : Math.hypot(intent.dx, intent.dz) > 0.1 ? -CLIMB_SPEED : 0;
     body.onGround = false;
+  } else {
+    if (intent.jump && body.onGround) {
+      body.vy = JUMP_SPEED;
+      body.onGround = false;
+    }
+    body.vy -= GRAVITY * dt;
+    if (body.vy < -40) body.vy = -40;
   }
-  body.vy -= GRAVITY * dt;
-  if (body.vy < -40) body.vy = -40;
 
   let stepped = false;
   // Horizontal X
@@ -192,6 +228,12 @@ function stepOnce(body: Body, intent: MoveIntent, dt: number, blockAt: BlockAt, 
     }
   }
 
+  // the top of a jump, from the small steps: a slow device draws a frame every 0.2 s and misses the apex of a 0.6 s jump
+  if (body.onGround) {
+    if (airBefore) body.lastRise = (body.peakY ?? body.y) - (body.baseY ?? body.y);
+    body.baseY = body.y;
+    body.peakY = body.y;
+  } else body.peakY = Math.max(body.peakY ?? body.y, body.y);
   body.stepOffset *= Math.exp(-12 * dt);
   if (Math.abs(body.stepOffset) < 1e-3) body.stepOffset = 0;
   // Fell out of the world (under the bedrock floor: R2861① the ground goes on down to yMin): put back on top.

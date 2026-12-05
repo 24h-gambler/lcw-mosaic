@@ -18,7 +18,7 @@ export const PLAY_ROUTE = '/world/';
  * jolted on landing). Both are sampled at the same moments, so the ratio holds on a slow headless run too.
  */
 export const MIN_JUMP_CAM_FOLLOW = 0.8;
-/** a pressed jump lifts the feet at least this much (physics.ts peaks at ~1.35 m; sampling every 40 ms can miss the top) */
+/** a pressed jump lifts the feet at least this much (physics.ts peaks at ~1.35 m; the engine keeps the peak itself, getStats().motion.lastJump) */
 export const MIN_JUMP_RISE = 1.1;
 
 const ratio = (s) => {
@@ -50,6 +50,9 @@ export function judgeView(r) {
   const f = [];
   const add = (id, why, owner = 'world') => f.push({ id: `play:${id}`, owner, why });
   if (!r) return f;
+  // R3227: the title card (`Go to <world>`) still up = the world is in its title mode and takes no input; every other finding
+  // of the run is then the bot's, and this one says so (the 11-26..12-05 nights read it as seven faults of the product)
+  if (r.titleStillUp === true) add('title-card-up', '시작 화면(Go to … Town 단추)이 남아 있어 월드가 입력을 받지 않음: 아래 시점·클릭·E·점프 결과는 측정이 아님');
   if ((r.unwantedJumps ?? 0) > 0) add('unwanted-jumps', `누르지 않은 점프·자동 오르기 ${r.unwantedJumps}번`);
   const gone = (r.faceMisses ?? []).filter(notDrawn);
   if (gone.length) {

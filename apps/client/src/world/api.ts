@@ -194,7 +194,9 @@ export interface WorldHandle {
   /** G01 gauges as icon rows right over the hotbar (R325); null hides them */
   setGauges?(g: GaugeView | null): void;
   /** where the child stands this second for the warmth gauge (cold, a fire near, a roof over the head; R325) */
-  climate?(): { cold: 0 | 1 | 2; fire: boolean; roof: boolean };
+  climate?(): { cold: 0 | 1 | 2; fire: boolean; roof: boolean; hazard?: 'heat' | 'vacuum' | null; suited?: boolean };
+  /** R3227: the rescue from no air above the station: back inside the hull (heat's rescue is the hospital square: goToScene('plaza')) */
+  returnToAirlock?(): void;
   /** R326 play fighting: someone in the room hit this child (the knock-back and the red edge are drawn already) */
   onHit?(cb: (from: string) => void): () => void;
   /** R326: a sip of water (a pond, a fountain): the gauges add thirst */
@@ -225,6 +227,8 @@ export interface WorldHandle {
    * `onHeal`: a voice skill heals (percent of the bar). `dizzy`: walking is slower for `sec` seconds (the hospital).
    * `castSkill`: a voice skill from a line of text (V does this from the microphone). `attackNow`: one attack at the crosshair.
    */
+  /** R3227: the child is in this vertical band (TUNING.verticalBands id) at height y: said once per band per visit, at once on entering */
+  onBandEnter?(cb: (band: string, y: number) => void): () => void;
   setWorn?(sockets: Readonly<Record<string, string | null>>): void;
   onDamage?(cb: (pct: number, hp: number) => void): () => void;
   onEnemyDown?(cb: (kind: string) => void): () => void;

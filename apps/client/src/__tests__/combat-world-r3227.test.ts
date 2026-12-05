@@ -9,6 +9,7 @@ import { TUNING, enemyKindsAt, naturalBiome, naturalBlock, naturalHeight, planSp
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { VOICE_SKILL_DATA } from '@lcw/content';
 import { EnemyField, floorFrom, probeColumn, inTownMap, type EnemyHooks } from '../world/combat.js';
+import { JUMP_BUFFER_MS, jumpWanted } from '../world/physics.js';
 
 function field(over: Partial<EnemyHooks> = {}) {
   const hurts: Array<{ kind: string; hp: number }> = [];
@@ -209,5 +210,164 @@ describe('R3227 the spawn plan on the real natural ground (probeColumn + planSpa
     for (let b = 0; b < 600; b++) for (const s of planSpawns({ seed: 5, bucket: b, player: { x: at!.x, y: at!.y, z: at!.z }, night: false, alive: 0, probe: (x, z, ay) => probeColumn(natural, x, z, ay), safe: inTownMap })) seen.add(s.kind);
     expect(seen.has('bat')).toBe(true);
     expect(kindsSeen({ x: 100, z: 100 }, -40, false).size).toBe(0);
+  });
+});
+
+describe('R3227 the jump press is kept for a time window, not a frame count', () => {
+  it('a tap that began and ended between two slow frames still jumps; a late frame does not', () => {
+    // pressed at t=1000 and released at t=1090; the next frame comes at 1100 (10 fps) or 1200 (5 fps)
+    expect(jumpWanted(false, 1000, 1100)).toBe(true);
+    expect(jumpWanted(false, 1000, 1000 + JUMP_BUFFER_MS - 1)).toBe(true);
+    expect(jumpWanted(false, 1000, 1000 + JUMP_BUFFER_MS)).toBe(false);
+    expect(jumpWanted(false, 1000, 1400)).toBe(false);
+  });
+  it('a held control jumps whenever it is held, and no press at all never jumps', () => {
+    expect(jumpWanted(true, -1e9, 5000)).toBe(true);
+    expect(jumpWanted(false, -1e9, 5000)).toBe(false);
+  });
+  it('the body jumps off the ground on a buffered press and not in the air', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const floor = (_x: number, y: number) => (y < 0 ? 1 : 0);
+    const b = makeBody(0.5, 0, 0.5);
+    b.onGround = true;
+    stepBody(b, { dx: 0, dz: 0, run: false, jump: jumpWanted(false, 1000, 1100) }, 0.05, floor);
+    expect(b.vy).toBeGreaterThan(5);
+    b.vy = 0;
+    b.onGround = false;
+    stepBody(b, { dx: 0, dz: 0, run: false, jump: jumpWanted(false, 1000, 1100) }, 0.01, floor);
+    expect(b.vy).toBeLessThanOrEqual(0);
+  });
+});
+
+describe('R3227 the sky elevator can be climbed with the real body physics, from the meadow to every stop and back down', () => {
+  it('walks in at the ground, climbs by jump, steps out onto each dock, and climbs down by moving', async () => {
+    const { makeBody, stepBody, inLadder } = await import('../world/physics.js');
+    const { ELEVATOR, naturalBlock, naturalHeight } = await import('@lcw/sim-core');
+    const at = (x: number, y: number, z: number): number => naturalBlock(x, y, z);
+    const EX = ELEVATOR.x;
+    const EZ = ELEVATOR.z;
+    const b = makeBody(EX + 2.5, naturalHeight(EX + 2, EZ) + 1, EZ + 0.5);
+    const run = (secs: number, intent: { dx: number; dz: number; jump: boolean }, until?: () => boolean): void => {
+      for (let t = 0; t < secs; t += 1 / 60) {
+        stepBody(b, { ...intent, run: false }, 1 / 60, at);
+        if (until?.()) return;
+      }
+    };
+    run(1.5, { dx: 0, dz: 0, jump: false }); // settle on the ground
+    expect(b.onGround).toBe(true);
+    // in through the slit, onto the ladder
+    run(2, { dx: -1, dz: 0, jump: false }, () => inLadder(at, b.x, b.y, b.z));
+    expect(inLadder(at, b.x, b.y, b.z)).toBe(true);
+    expect(Math.abs(b.x - (EX + 0.5))).toBeLessThan(0.6);
+    // hold on: no fall without a press
+    const y0 = b.y;
+    run(1, { dx: 0, dz: 0, jump: false });
+    expect(Math.abs(b.y - y0)).toBeLessThan(0.05);
+    for (const s of ELEVATOR.stops.filter((x) => x.y > 0)) {
+      run(200, { dx: 0, dz: 0, jump: true }, () => b.y >= s.y + 1.2);
+      expect(b.y, `climbed to ${s.band}`).toBeGreaterThanOrEqual(s.y + 1.2);
+      // out through the door onto the dock
+      run(3, { dx: 1, dz: 0, jump: false }, () => b.x > EX + 4 && b.onGround);
+      expect(b.onGround, `${s.band} dock`).toBe(true);
+      expect(b.x).toBeGreaterThan(EX + 3);
+      expect(Math.abs(b.y - s.y)).toBeLessThan(0.1);
+      // and back to the ladder for the next stop
+      run(3, { dx: -1, dz: 0, jump: false }, () => inLadder(at, b.x, b.y, b.z));
+      expect(inLadder(at, b.x, b.y, b.z), `${s.band} back on the ladder`).toBe(true);
+    }
+    // down by moving (a child holds a key against the wall; here the push flips each frame so the body stays in the
+    // shaft where a natural cave happens to open a side wall): all the way to the deep stop, 780 m at 4.2 m/s
+    let flip = 1;
+    for (let t = 0; t < 260 && b.y > ELEVATOR.stops[0].y + 1.2; t += 1 / 60) {
+      flip = -flip;
+      stepBody(b, { dx: 0.3 * flip, dz: 0, run: false, jump: false }, 1 / 60, at);
+    }
+    expect(b.y).toBeLessThanOrEqual(ELEVATOR.stops[0].y + 1.3);
+    run(3, { dx: 1, dz: 0, jump: false }, () => b.x > EX + 4 && b.onGround);
+    expect(b.onGround && b.x > EX + 3 && Math.abs(b.y - ELEVATOR.stops[0].y) < 0.1).toBe(true);
+  });
+
+  it('a body off the ladder falls as before and a ladder is no floor to land on', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const b = makeBody(0.5, 5, 0.5);
+    for (let i = 0; i < 30; i++) stepBody(b, { dx: 0, dz: 0, run: false, jump: false }, 1 / 60, () => 0);
+    expect(b.vy).toBeLessThan(-5);
+    expect(b.onLadder).toBe(false);
+  });
+});
+
+describe('R3227 the exposure clock of the bands in the gauges', () => {
+  const heat = { cold: 0, fire: false, roof: false, hazard: 'heat', suited: false } as const;
+  it('warns at half and four fifths, carries the child back at the limit, and a suit or leaving keeps it off', async () => {
+    const { stepHazard } = await import('../frame/gauges.js');
+    let clock = { exposure: 0, warned: 0 } as { exposure: number; warned: 0 | 1 | 2 };
+    const told: string[] = [];
+    let rescued: string | null = null;
+    for (let t = 0; t < 90 && !rescued; t++) {
+      const r = stepHazard(clock, heat, 1);
+      clock = r.clock;
+      if (r.warn) told.push(`${r.warn}@${t + 1}`);
+      if (r.rescue) rescued = `${r.rescue}@${t + 1}`;
+    }
+    expect(told).toEqual(['heat@30', 'heat@48']);
+    expect(rescued).toBe('heat@60');
+    // the vacuum has half the time
+    let v = { exposure: 0, warned: 0 } as { exposure: number; warned: 0 | 1 | 2 };
+    let at = 0;
+    for (; at < 90; at++) {
+      const r = stepHazard(v, { ...heat, hazard: 'vacuum' }, 1);
+      v = r.clock;
+      if (r.rescue) break;
+    }
+    expect(at + 1).toBe(30);
+    // with the suit nothing builds, and what had built drains
+    const s = stepHazard({ exposure: 20, warned: 1 }, { ...heat, suited: true }, 2);
+    expect(s.clock.exposure).toBe(10);
+    expect(s.rescue).toBeNull();
+    // away from the hazard it drains too, and the warnings start over at zero
+    expect(stepHazard({ exposure: 2, warned: 2 }, { cold: 0, fire: false, roof: false }, 1).clock).toEqual({ exposure: 0, warned: 0 });
+  });
+});
+
+describe('R3227 the height of a jump is the physics steps, not the frames the device drew', () => {
+  it('a body that jumps on 5 fps frames and one on 60 fps frames rise the same, as high as the table says', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const floor = (_x: number, y: number) => (y < 0 ? 1 : 0);
+    const rise = (dt: number): number => {
+      const b = makeBody(0.5, 0, 0.5);
+      b.onGround = true;
+      for (let t = 0; t < 2; t += dt) stepBody(b, { dx: 0, dz: 0, run: false, jump: t < 0.05 }, dt, floor);
+      return b.lastRise ?? 0;
+    };
+    const fast = rise(1 / 60);
+    const slow = rise(0.1);
+    expect(fast).toBeGreaterThan(1.3);
+    expect(Math.abs(fast - slow)).toBeLessThan(0.04);
+  });
+});
+
+describe('R3227 a child can walk into a dungeon: down the stair, through the rooms to the chest, with the real body physics', () => {
+  it('walks from the gate to the chest and meets the guards of its biome', async () => {
+    const { makeBody, stepBody } = await import('../world/physics.js');
+    const { structuresNear, naturalBlock: nb, DUNGEON, lootChestCell, enemyKindsAt: ek, naturalBiome: biomeAt } = await import('@lcw/sim-core');
+    let dg: ReturnType<typeof structuresNear>[number] | null = null;
+    for (let gx = -6; gx < 14 && !dg; gx++) for (let gz = -6; gz < 14 && !dg; gz++) dg = structuresNear(gx * 192, gx * 192 + 191, gz * 192, gz * 192 + 191).find((s) => s.kind === 'dungeon') ?? null;
+    expect(dg).not.toBeNull();
+    const s = dg!;
+    const at = (x: number, y: number, z: number): number => nb(x, y, z);
+    // stand on the ground two metres west of the gate, walk east
+    const b = makeBody(s.x - 1.5, s.gy + 1, s.z + 0.5);
+    for (let t = 0; t < 1; t += 1 / 60) stepBody(b, { dx: 0, dz: 0, run: false, jump: false }, 1 / 60, at);
+    const chest = lootChestCell(s);
+    let t = 0;
+    for (; t < 60 && b.x < chest.x - 1.2; t += 1 / 60) stepBody(b, { dx: 1, dz: 0, run: false, jump: false }, 1 / 60, at);
+    expect(b.x, 'walked to the chest room').toBeGreaterThanOrEqual(chest.x - 1.3);
+    expect(Math.abs(b.y - (s.gy - DUNGEON.depth + 1)), 'at the rooms\' floor').toBeLessThan(0.1);
+    expect(Math.abs(b.z - (s.z + 0.5))).toBeLessThan(0.8);
+    expect(t).toBeLessThan(40);
+    // the guards of this biome find the room's floor
+    const biome = biomeAt(s.x + 30, s.z);
+    const kinds = ek({ x: Math.floor(b.x), y: Math.floor(b.y), z: Math.floor(b.z), biome, cave: true, openSky: false }, false);
+    expect(kinds.length).toBeGreaterThan(0);
   });
 });

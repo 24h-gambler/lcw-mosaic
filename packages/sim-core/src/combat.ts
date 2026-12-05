@@ -8,7 +8,7 @@
 import { TUNING } from './tuning.js';
 import { hash2i } from './town.js';
 import { computeAttackDamage, getVerticalBandAtY } from './domains.js';
-import type { Biome } from './natural.js';
+import { dungeonGuardSpots, naturalBiome, type Biome, type Structure } from './natural.js';
 
 export type EnemyKind = keyof typeof TUNING.combat.enemies;
 export const ENEMY_KINDS: readonly string[] = Object.keys(TUNING.combat.enemies);
@@ -138,6 +138,22 @@ export interface PlannedSpawn {
  * Who appears this bucket: up to `tries` places on a ring 12–26 m from the child, each rolled from (seed, bucket,
  * try), at most maxNear alive at a time. A swarm (bats) appears as `group` enemies on neighbouring cells.
  */
+/**
+ * R3227 the guards of a dungeon (docs/03 D9 던전): in its second and third room the band's enemy of the dungeon's biome
+ * (bats under the meadow, scorpions under the desert, golems under the snow) stand ready each time bucket, two a room at most,
+ * none when `alive` of them already do. Deterministic from (dungeon, bucket); ids are stable inside a bucket.
+ */
+export function dungeonGuards(s: Structure, bucket: number, aliveIn: (room: number) => number): PlannedSpawn[] {
+  const biome = naturalBiome(s.x + 30, s.z);
+  const kind: EnemyKind = biome === 'desert' ? 'scorpion' : biome === 'snow' ? 'ice_golem' : 'bat';
+  const out: PlannedSpawn[] = [];
+  for (const sp of dungeonGuardSpots(s)) {
+    const want = Math.min(kind === 'bat' ? 3 : 1, 3 - aliveIn(sp.room));
+    for (let g = 0; g < want && aliveIn(sp.room) + g < (kind === 'bat' ? 3 : 1); g++) out.push({ kind, x: sp.x + 0.5 + (g - 1) * 1.2, y: sp.y, z: sp.z + 0.5, id: `${s.id}.r${sp.room}.${bucket}.${g}` });
+  }
+  return out;
+}
+
 export function planSpawns(p: SpawnPlanInput): PlannedSpawn[] {
   const c = TUNING.combat.spawn;
   const out: PlannedSpawn[] = [];
@@ -233,4 +249,22 @@ export function killPay(kind: string, paidToday: number): number {
   const d = enemyDrop(kind);
   if (!d) return 0;
   return Math.max(0, Math.min(d.coins, TUNING.combat.serverCaps.dailyCoins - paidToday));
+}
+
+/** The vertical band an enemy kind lives in (the surface is open to everyone; the others need the band reached). */
+export function enemyBand(kind: string): string | null {
+  return TUNING.combat.enemies[kind]?.band ?? null;
+}
+
+/** The soonest (ms) a kill of this kind can follow the last kill: the hits of the best sword it takes, one swing apart. */
+export function minKillGapMs(kind: string): number {
+  const hp = TUNING.combat.enemies[kind]?.hp ?? 0;
+  const c = TUNING.combat.serverCaps;
+  return Math.ceil(hp / c.bestHit) * c.swingMs;
+}
+
+/** Is `y` inside the vertical band `band` (TUNING.verticalBands)? */
+export function yInBand(band: string, y: number): boolean {
+  const b = TUNING.verticalBands.find((x) => x.id === band);
+  return !!b && y >= b.minY && y <= b.maxY;
 }

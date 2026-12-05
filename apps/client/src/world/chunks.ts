@@ -6,7 +6,7 @@
  * View distance follows the device tier (docs/08 6.6: horizontal 4 / 6 / 8 chunks).
  */
 import * as THREE from 'three';
-import { CHUNK_SIZE, CubicChunk, VoxelWorld, fillNaturalChunk, naturalSurfaceChunkRange } from '@lcw/sim-core';
+import { CHUNK_SIZE, CubicChunk, VoxelWorld, bandChunkYs, fillNaturalChunk, naturalSurfaceChunkRange } from '@lcw/sim-core';
 import { PAD, meshChunk, type ChunkMesh, type GeoBuffers } from './mesher.js';
 
 interface ChunkEntry {
@@ -305,10 +305,11 @@ export class ChunkRenderer {
    * Schedule meshing for chunks around (px, pz) within `radius` chunks, re-merge changed regions and toggle region
    * visibility. `budget` limits synchronous meshes per call when no Worker is available.
    */
-  update(px: number, pz: number, radius: number, budget = 4): void {
+  update(px: number, pz: number, radius: number, budget = 4, py?: number): void {
     const pcx = Math.floor(px / CHUNK_SIZE);
     const pcz = Math.floor(pz / CHUNK_SIZE);
     this.streamNatural(pcx, pcz, radius);
+    if (py !== undefined) this.streamBands(pcx, Math.floor(py / CHUNK_SIZE), pcz, radius);
     const want: Array<{ e: ChunkEntry; d: number }> = [];
     for (const e of this.entries.values()) {
       const d = Math.max(Math.abs(e.cx - pcx), Math.abs(e.cz - pcz));
@@ -399,6 +400,45 @@ export class ChunkRenderer {
     if (!done) return;
     this.streamAt = at;
     this.evictFar(pcx, pcz, this.keepRadius + 2);
+  }
+
+  /** R3227: band chunks (elevator, islands, station, deep halls) already tracked, and each column's list (the lists do not change). */
+  private bandTracked = new Set<string>();
+  private bandYs = new Map<string, number[]>();
+  private bandAt = '';
+  /** The chunks of the vertical bands stream in only within this many chunks (up or down) of the player's own height. */
+  static readonly BAND_VIEW_Y = 4;
+
+  /**
+   * R3227 the bands of docs/03 3.2 as land (sim-core bands.ts): every column in range may hold chunks far above or below the
+   * surface (sky islands at 96..285 m, the station at 400, halls under -150). They are tracked and meshed only when the
+   * player is within BAND_VIEW_Y chunks of their height — the town's first ring and a walk on the meadow never mesh them.
+   */
+  private streamBands(pcx: number, pcy: number, pcz: number, radius: number): void {
+    if (!this.world.natural) return;
+    const at = `${pcx},${pcy},${pcz},${radius}`;
+    if (at === this.bandAt) return;
+    this.bandAt = at;
+    if (this.bandYs.size > 4096) this.bandYs.clear();
+    for (let dz = -radius; dz <= radius; dz++) {
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = pcx + dx;
+        const cz = pcz + dz;
+        const col = `${cx},${cz}`;
+        let ys = this.bandYs.get(col);
+        if (!ys) {
+          ys = bandChunkYs(cx, cz);
+          this.bandYs.set(col, ys);
+        }
+        for (const cy of ys) {
+          if (Math.abs(cy - pcy) > ChunkRenderer.BAND_VIEW_Y) continue;
+          const key = `${cx},${cy},${cz}`;
+          if (this.bandTracked.has(key)) continue;
+          this.bandTracked.add(key);
+          this.track(cx, cy, cz);
+        }
+      }
+    }
   }
 
   private evictFar(pcx: number, pcz: number, keep: number): void {

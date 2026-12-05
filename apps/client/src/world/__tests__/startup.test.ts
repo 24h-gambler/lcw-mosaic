@@ -150,3 +150,30 @@ describe('the open land streams in (R2861①)', () => {
     expect(naturalHeight(x, z)).toBeGreaterThanOrEqual(NATURAL_MIN_SURFACE);
   });
 });
+
+describe('R3227 the chunks of the vertical bands stream with the player\'s height', () => {
+  it('stay out on the ground, come in at the sky stop and go on with the player up the tower', async () => {
+    const { ELEVATOR } = await import('@lcw/sim-core');
+    const x = ELEVATOR.x + 0.5;
+    const z = ELEVATOR.z + 0.5;
+    const high = (r: ChunkRenderer, minCy: number): number => [...(r as unknown as { entries: Map<string, { cy: number }> }).entries.values()].filter((e) => e.cy >= minCy).length;
+    const low = (r: ChunkRenderer, maxCy: number): number => [...(r as unknown as { entries: Map<string, { cy: number }> }).entries.values()].filter((e) => e.cy <= maxCy).length;
+    const w = new VoxelWorld();
+    const r = new ChunkRenderer(w, mats, 0);
+    // on the ground: nothing of the sky, nothing of the deep halls
+    for (let k = 0; k < 30; k++) r.update(x, z, 2, 64, 2);
+    expect(high(r, 6)).toBe(0);
+    expect(low(r, -10)).toBe(0);
+    // at the sky stop (y 120, chunk 7): the tower's and the dock's chunks around that height are tracked and meshed
+    for (let k = 0; k < 60; k++) r.update(x, z, 2, 64, ELEVATOR.stops[1].y);
+    expect(high(r, 6)).toBeGreaterThan(2);
+    expect(low(r, -10)).toBe(0);
+    // at the deep stop (y -160, chunk -10): the hall's
+    for (let k = 0; k < 60; k++) r.update(x, z, 2, 64, ELEVATOR.stops[0].y);
+    expect(low(r, -10)).toBeGreaterThan(2);
+    // the walk of the first ring is the same as before the bands (no band chunk near the plaza)
+    const town2 = new ChunkRenderer(town, mats, 0);
+    for (let k = 0; k < 400 && town2.outstanding(163.5, 134.5, FIRST_RING) > 0; k++) town2.update(163.5, 134.5, FIRST_RING, 64, 1);
+    expect(high(town2, 6) + low(town2, -10)).toBe(0);
+  });
+});

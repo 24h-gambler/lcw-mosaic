@@ -18,13 +18,15 @@ import {
   loadGauges,
   refillOf,
   restAtSquare,
+  stepHazard,
+  type HazardClock,
   saveGauges,
   stepGauges,
   useForGauges,
   type GaugeState
 } from './gauges.js';
 
-export type GaugeNotice = 'lowHunger' | 'lowThirst' | 'lowHealth' | 'lowWarmth' | 'rested' | 'ouch' | 'ate' | 'drank' | 'warmedUp' | 'restLater' | 'knockedOut' | 'defeated' | 'drankWater';
+export type GaugeNotice = 'lowHunger' | 'lowThirst' | 'lowHealth' | 'lowWarmth' | 'rested' | 'ouch' | 'ate' | 'drank' | 'warmedUp' | 'restLater' | 'knockedOut' | 'defeated' | 'drankWater' | 'heatWarn' | 'vacuumWarn' | 'heatRescue' | 'airlockRescue';
 
 /** A one-off line over the bar: English, and the Korean help on a line of its own (a dot join was cut on a phone). */
 export function noticeLine(key: GaugeNotice): string {
@@ -58,6 +60,8 @@ export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (it
     /** a warm drink keeps the cold off until then (performance.now ms) */
     let warmUntil = -1;
     let resting = false;
+    // R3227: seconds spent in heat or no air without the suit; at the limit the child is carried back (docs/03 D1, no death)
+    let clock: HazardClock = { exposure: 0, warned: 0 };
     const was = { h: false, t: false, hp: false, w: false };
     let cold = false;
     const show = (): void => {
@@ -113,6 +117,20 @@ export function useGauges(world: WorldHandle | null, frozen: boolean, onUse: (it
       const hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
       const c = world.climate?.() ?? NO_CLIMATE;
       cold = c.cold > 0 && !c.roof;
+      if (!(frozenRef.current || hidden || resting)) {
+        const hz = stepHazard(clock, c, dt);
+        clock = hz.clock;
+        if (hz.warn) world.notice?.(noticeLine(hz.warn === 'heat' ? 'heatWarn' : 'vacuumWarn'));
+        if (hz.rescue) {
+          resting = true;
+          world.notice?.(noticeLine(hz.rescue === 'heat' ? 'heatRescue' : 'airlockRescue'));
+          if (hz.rescue === 'heat') void Promise.resolve(world.goToScene('plaza')).finally(() => (resting = false));
+          else {
+            world.returnToAirlock?.();
+            resting = false;
+          }
+        }
+      }
       const next = stepGauges(g, dt, frozenRef.current || hidden || resting, 1, c, now < warmUntil);
       if (next === g) return;
       g = next;

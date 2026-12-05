@@ -914,6 +914,7 @@ export function buildGatedApp(inner: Hono, env: LcwEnv, platform: PlatformDO): H
   soloWrite('/v1/craft', 'invalid_craft_request', (b) => ({ recipe: b.recipe, said: b.said }));
   // R3227 combat: what a fallen enemy pays and what the hospital takes, per child, per request id (combat.ts)
   soloWrite('/v1/combat/kill', 'invalid_kill_request', (b) => ({ enemy: b.enemy, request_id: b.request_id }));
+  soloWrite('/v1/combat/band', 'invalid_band_request', (b) => ({ band: b.band, y: b.y }));
   soloWrite('/v1/combat/knockout', 'invalid_knockout_request', (b) => ({ request_id: b.request_id }));
   soloWrite('/v1/shop/sell-ore', 'invalid_sell_request', (b) => ({ ore: b.ore, n: b.n, said: b.said, request_id: b.request_id }));
   // Trades are seen by the people in the same room, and the server names the room from the token exactly as the

@@ -115,7 +115,7 @@ async function startRound(room: WorldRoomDO, a: FakeWs, b: FakeWs, rule = 'team'
   await msg(room, b, { t: 'p', p: [A.field.x + 1, 1, A.field.z, 0, 0] });
   await msg(room, a, { t: 'ar', a: 'lobby' });
   await msg(room, b, { t: 'ar', a: 'lobby' });
-  if (rule !== 'team') await msg(room, a, { t: 'ar', a: 'rule', r: rule });
+  if (rule !== 'talk') await msg(room, a, { t: 'ar', a: 'rule', r: rule });
   await msg(room, a, { t: 'ar', a: 'ready', on: true });
   await msg(room, b, { t: 'ar', a: 'ready', on: true });
   expect(a.arena()).toMatchObject({ ph: 'count' });
@@ -135,7 +135,7 @@ describe('WorldRoomDO arena (R3227 docs/03 D9, G13)', () => {
     const coinsBefore = [(await call(p, 'GET', '/v1/shop', undefined, da)).body.coins_total, (await call(p, 'GET', '/v1/shop', undefined, db)).body.coins_total];
     const a = await join(room, 'kid-a');
     const b = await join(room, 'kid-b');
-    expect(a.frames()[0]).toMatchObject({ t: 'hello', pvpMode: 'on', arena: { ph: 'idle' } });
+    expect(a.frames()[0]).toMatchObject({ t: 'hello', pvpMode: 'arena_only', arena: { ph: 'idle' } });
     await startRound(room, a, b);
     // the count set an alarm for the round's start, the round one for its end
     const round = a.arena();

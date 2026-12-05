@@ -42,7 +42,8 @@ const lastView = (core: RoomCore) => {
 /** lobby → all ready → count → round; returns the round's start time */
 function startRound(core: RoomCore, ids: string[], rule: 'team' | 'flag' | 'talk' = 'team', at = 1000): number {
   for (const id of ids) send(core, id, { t: 'ar', a: 'lobby' }, at);
-  if (rule !== 'team') send(core, ids[0]!, { t: 'ar', a: 'rule', r: rule }, at);
+  // a fresh room starts on `talk` (session decision 12-06); the others are chosen
+  if (rule !== 'talk') send(core, ids[0]!, { t: 'ar', a: 'rule', r: rule }, at);
   for (const id of ids) send(core, id, { t: 'ar', a: 'ready', on: true }, at);
   expect(core.arena!.phase).toBe('count');
   core.tick(at + CD);
@@ -98,7 +99,7 @@ describe('arena round clock (3 minutes, server time only)', () => {
   it('lobby → all ready → 5 s countdown with teams → round → result after 180 s → lobby again', () => {
     const core = room(2);
     send(core, 's1', { t: 'ar', a: 'lobby' }, 1000);
-    expect(lastView(core)).toMatchObject({ ph: 'lobby', rule: 'team', ps: [['s1', 'K1', '', 0, 20, 0]] });
+    expect(lastView(core)).toMatchObject({ ph: 'lobby', rule: 'talk', ps: [['s1', 'K1', '', 0, 20, 0]] });
     send(core, 's2', { t: 'ar', a: 'lobby' }, 1100);
     send(core, 's1', { t: 'ar', a: 'ready', on: true }, 1200);
     expect(core.arena!.phase).toBe('lobby');
@@ -117,7 +118,7 @@ describe('arena round clock (3 minutes, server time only)', () => {
     expect(core.arena!.phase).toBe('round');
     core.tick(1300 + CD + RS);
     expect(lastView(core)).toMatchObject({ ph: 'done', res: { win: 'draw', sc: [0, 0], tro: 0 } });
-    expect(core.arena!.takeResults()).toEqual([{ round: 1300 + CD, rule: 'team', result: { win: 'draw', score: [0, 0], trophies: {} } }]);
+    expect(core.arena!.takeResults()).toEqual([{ round: 1300 + CD, rule: 'talk', result: { win: 'draw', score: [0, 0], trophies: {} } }]);
     core.tick(1300 + CD + RS + A.resultSec * 1000);
     expect(lastView(core)).toMatchObject({ ph: 'lobby', ps: [['s1', 'K1', '', 0, 20, 0], ['s2', 'K2', '', 0, 20, 0]] });
   });
@@ -128,11 +129,11 @@ describe('arena round clock (3 minutes, server time only)', () => {
     send(core, 's1', { t: 'ar', a: 'ready', on: true }, 0);
     expect(core.arena!.phase).toBe('lobby');
     send(core, 's2', { t: 'ar', a: 'lobby' }, 0);
-    send(core, 's2', { t: 'ar', a: 'rule', r: 'talk' }, 0);
+    send(core, 's2', { t: 'ar', a: 'rule', r: 'flag' }, 0);
     expect(core.arena!.entrant('kid1')!.ready).toBe(false);
-    expect(core.arena!.rule).toBe('talk');
+    expect(core.arena!.rule).toBe('flag');
     send(core, 's2', { t: 'ar', a: 'rule', r: 'chess' }, 0);
-    expect(core.arena!.rule).toBe('talk');
+    expect(core.arena!.rule).toBe('flag');
     const lesson = room(2, { arena: false });
     expect(send(lesson, 's1', { t: 'ar', a: 'lobby' }, 0)).toEqual({ kind: 'none' });
     expect(lesson.arena).toBeNull();
@@ -265,7 +266,7 @@ describe('PvP setting off / arena_only / on (docs/03 D9)', () => {
     for (const id of ['s1', 's2']) send(off, id, { t: 'ar', a: 'ready', on: true }, 0);
     expect(off.arena!.phase).toBe('lobby');
     // on: the everyday play fighting outside the arena stays as it was (R326: no dmg field, the gauge takes it)
-    const on = room(2);
+    const on = room(2, { mode: 'on' });
     expect(JSON.parse((send(on, 's1', { t: 'h', to: 's2' }, 100) as { frame: string }).frame)).toEqual({ t: 'h', from: 's1', to: 's2', d: [1, 0] });
   });
 
@@ -274,7 +275,9 @@ describe('PvP setting off / arena_only / on (docs/03 D9)', () => {
     core.join({ id: 'g', key: 'pass:grant1', name: '', role: 'player' }, 0);
     core.takeOutbox();
     expect(send(core, 'g', { t: 'pvp', mode: 'off' }, 1)).toEqual({ kind: 'none' });
-    expect(core.pvpMode).toBe('on');
+    // a room nobody changed: hits only inside an arena round (the product's point is talking; the guardian or teacher may turn free hits on)
+    expect(core.pvpMode).toBe('arena_only');
+    expect(send(core, 's1', { t: 'pvp', mode: 'on' }, 1)).toEqual({ kind: 'broadcast', frame: JSON.stringify({ t: 'pvp', on: true, mode: 'on' }), exceptSelf: false });
     expect(send(core, 's1', { t: 'pvp', mode: 'arena_only' }, 1)).toEqual({ kind: 'broadcast', frame: JSON.stringify({ t: 'pvp', on: false, mode: 'arena_only' }), exceptSelf: false });
     expect(core.pvp).toBe(false);
     const r = core.join({ id: 'n', key: 'kid7', name: 'N', role: 'player' }, 2);

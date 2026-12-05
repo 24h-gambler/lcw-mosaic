@@ -1,6 +1,8 @@
 import {
   ABILITY_TAG_MAP,
   CONTENT_FILTERS,
+  KID_UNSAFE_WORDS,
+  NPC_SELF_DISCLOSURE,
   PART_ID_SET,
   PART_REGISTRY
 } from '@lcw/content';
@@ -68,6 +70,35 @@ function containsUnsafeText(text: string): string | null {
     if (lower.includes(word)) return 'profanity_detected';
   }
   return null;
+}
+
+
+/** A kid-safety verdict on a line of free talk (docs/05, AGENTS 4.2/4.6): `reason` says which rule held it back. */
+export type TalkTextVerdict = { ok: true } | { ok: false; reason: 'pii' | 'profanity' | 'injection' | 'unsafe_topic' | 'link' | 'self_disclosure' };
+
+const UNSAFE_TOPIC_RE = new RegExp(`(?<![a-z])(?:${KID_UNSAFE_WORDS.join('|')})(?![a-z])`, 'i');
+
+function baseTalkVerdict(text: string): TalkTextVerdict {
+  for (const pat of CONTENT_FILTERS.piiPatterns) if (pat.test(text)) return { ok: false, reason: 'pii' };
+  for (const pat of CONTENT_FILTERS.promptInjectionPatterns) if (pat.test(text)) return { ok: false, reason: 'injection' };
+  const lower = text.toLowerCase();
+  for (const word of CONTENT_FILTERS.profanity) if (lower.includes(word)) return { ok: false, reason: 'profanity' };
+  if (UNSAFE_TOPIC_RE.test(text)) return { ok: false, reason: 'unsafe_topic' };
+  return { ok: true };
+}
+
+/** What a child says to an NPC, before it may go to a model: no private data, no unkind or unsafe words. */
+export function inspectChildTalk(text: string): TalkTextVerdict {
+  return baseTalkVerdict(text);
+}
+
+/** What a model answers a child, before the child sees it: the same rules, and no links or "I am an AI" lines. */
+export function inspectNpcTalk(text: string): TalkTextVerdict {
+  const base = baseTalkVerdict(text);
+  if (!base.ok) return base;
+  if (/https?:|www\.|\.(com|net|org|kr|io)\b/i.test(text)) return { ok: false, reason: 'link' };
+  if (NPC_SELF_DISCLOSURE.some((re) => re.test(text))) return { ok: false, reason: 'self_disclosure' };
+  return { ok: true };
 }
 
 function isBoundsWithin(

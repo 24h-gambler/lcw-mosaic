@@ -94,6 +94,11 @@ export const UI_STRINGS_EN: UiStrings = {
     priceAria: '{coins} coins',
     freePrompt: 'Say what you want in English. Mixing in Korean is OK!',
     ideas: 'You can also say',
+    /** R3227 free talk with a town NPC (docs/04 4.1). */
+    talkPrompt: 'Say anything you like in English. Or pick an idea below!',
+    talkIdeas: 'Try saying it like this',
+    talkEarned: 'You earned {n} coins!',
+    talkDone: 'Bye for now!',
     followUpHint: 'Answer in your own English. Short is OK!',
     followUpSkip: 'Next',
     followUpTryFirst: '🎤 Try saying it once, then you can go on',

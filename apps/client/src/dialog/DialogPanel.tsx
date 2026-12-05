@@ -38,6 +38,7 @@ import { FRAME_STRINGS } from '../frame/strings.js';
 export type { DialogOffer, DialogPanelProps, DialogResult, NpcRef, UtteranceSubmit } from './types.js';
 export { createLessonSubmit, createSoloSubmit, createSoloSubmitWith } from './submit.js';
 export { noteSoloDone, soloTalkPlan } from './npc-lines.js';
+export { createTalkSession } from './talk.js';
 
 const S = live('dialog');
 const SK = ko('dialog');
@@ -147,7 +148,9 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
     [props.offers, mode, npc, level]
   );
   const [offers, setOffers] = useState<DialogOffer[]>(initialOffers);
-  useEffect(() => setOffers(initialOffers), [initialOffers]);
+  // by content, not identity: a parent that rebuilds the same sentences every render must not reset a free talk's offers (R3227)
+  const initialKey = initialOffers.map((o) => `${o.stars}:${o.text}`).join('|');
+  useEffect(() => setOffers(initialOffers), [initialKey]);
   // R2625: after the opening line's answer passes, the NPC asks `followUps` one by one in this window (turn 1..n).
   // A follow-up is answered in the child's own words, so it is free talk whatever the window's mode.
   const followUps = props.followUps;
@@ -162,6 +165,13 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
   onSkipRef.current = props.onSkip;
   const freeTalk = (mode === 'free' && props.offers.length > 0) || followTurn;
   const needsUnderstand = !followTurn && mode === 'free' && offers.length === 0;
+  // R3227 free talk (docs/04 4.1): the child may say anything; the NPC's answer replaces its line, its ideas sit under the offers.
+  const talk = props.talk;
+  const [talkLine, setTalkLine] = useState<string | null>(null);
+  const [talkIdeas, setTalkIdeas] = useState<DialogOffer[]>([]);
+  const [talkLeft, setTalkLeft] = useState<number | null>(null);
+  const talkHistory = useRef<Array<{ who: 'npc' | 'child'; text: string }>>([]);
+  const talkOver = talkLeft !== null && talkLeft <= 0;
 
   const [selected, setSelected] = useState<1 | 2 | 3>(() => (initialOffers[0]?.stars ?? 1) as 1 | 2 | 3);
   const offer = offers.find((o) => o.stars === selected) ?? offers[0];
@@ -203,7 +213,7 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
   echoRef.current = echo;
 
   const openLine = props.npcLine ?? NPC_OPENING_LINES[npc.ctx] ?? NPC_OPENING_LINES.guide!;
-  const npcLine = followTurn ? followUps?.[turn - 1] ?? openLine : openLine;
+  const npcLine = followTurn ? followUps?.[turn - 1] ?? openLine : talkLine ?? openLine;
 
   // Voices from the cast pack: the NPC speaks in its own, the child's sentences are read in the model voice.
   const npcVoice = voiceForCtx(props.voiceCtx ?? npc.ctx);
@@ -315,6 +325,56 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
     [submit, followSubmit, followTurn, turn, misses, level, hint]
   );
 
+  /** One chat turn with the NPC (the child's words are neither a sentence on screen nor an order): the NPC answers. */
+  const doTalkTurn = useCallback(
+    async (transcript: string, source: SttSource, confidence: number, durMs: number, clip?: Promise<Blob | null>) => {
+      if (!talk) return;
+      const typedIn = source === 'keyboard';
+      setPhase('scoring');
+      setSlow(false);
+      setNotice(null);
+      const slowTimer = setTimeout(() => setSlow(true), SLOW_PROCESSING_MS);
+      try {
+        const r = await talk.reply({
+          transcript,
+          source,
+          confidence,
+          durMs,
+          latencyMs: Math.max(0, Math.round(micStartAt.current - readyAt.current)),
+          dialogId: dialogId.current,
+          history: talkHistory.current,
+          ...(clip ? { clip } : {})
+        });
+        triedAny.current = true;
+        if (!typedIn) noteTurnSent();
+        talkHistory.current = [...talkHistory.current, { who: 'child' as const, text: transcript }, { who: 'npc' as const, text: r.line }].slice(-8);
+        setTalkLine(r.line);
+        setTalkIdeas(r.ideas);
+        setTalkLeft(r.turnsLeft);
+        // the world plays the star and the coins the server paid for this free sentence (it is no bank sentence: never an item)
+        if (r.pass) {
+          onResultRef.current?.({ pass: true, stars: r.stars, feedbackKo: '', ...(r.coinsTotal !== undefined ? { coinsTotal: r.coinsTotal } : {}), ...(r.practice ? { practice: true } : {}) });
+        }
+        setNotice(r.coinsEarned ? S.talkEarned.replace('{n}', String(r.coinsEarned)) : null);
+        setTyped('');
+        // the last turn ends in 'choose', where the goodbye button stands (no input after the NPC wrapped up)
+        setPhase(r.turnsLeft > 0 && (typedIn || micIssue) ? 'keyboard' : 'choose');
+        playSfx('word.hit', 2);
+      } catch (err) {
+        const auth = err instanceof SubmitError && err.kind === 'auth';
+        if (!typedIn) noteTurnLost('submit_failed');
+        setAuthLost(auth);
+        setNotice(auth ? S.sessionEnded : S.networkError);
+        setPending(null);
+        setResult(null);
+        setPhase('result');
+      } finally {
+        clearTimeout(slowTimer);
+      }
+    },
+    [talk, micIssue]
+  );
+
   const sendSpoken = useCallback(
     (transcript: string, source: SttSource, confidence: number, durMs: number, clip?: Promise<Blob | null>) => {
       const ech = echoRef.current;
@@ -350,6 +410,29 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
         });
         return;
       }
+      if (talk && !followTurn && source !== 'board' && !talkOver) {
+        // R3227: what the child said is read as a sentence on screen, an order for a thing of this place, or plain talk.
+        const intent = talk.classify(transcript, offers, hint);
+        if (intent.kind === 'order') {
+          setOffers(intent.offers);
+          setSelected(1);
+          setTalkIdeas([]);
+          setTalkLine(intent.npcLine);
+          setMisses({});
+          setMissedWords(new Set());
+          setCardsPicked([]);
+          setTyped('');
+          setNotice(null);
+          readyAt.current = Date.now();
+          setPhase(source === 'keyboard' ? 'keyboard' : 'choose');
+          playSfx('word.hit', 4);
+          return;
+        }
+        if (intent.kind === 'chat') {
+          void doTalkTurn(transcript, source, confidence, durMs, clip);
+          return;
+        }
+      }
       if (needsUnderstand) {
         // Free talk with no offers: understand into bank offers, then the child picks one (docs/04 4.1).
         const u = understandUtterance({ ctx: npc.ctx, level, transcript });
@@ -381,7 +464,7 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
         attempt: (misses[stars] ?? 0) + 1
       });
     },
-    [doSubmit, freeTalk, hint, lastTarget, level, misses, needsUnderstand, npc.ctx, offer, offers, selected]
+    [doSubmit, doTalkTurn, followTurn, freeTalk, hint, lastTarget, level, misses, needsUnderstand, npc.ctx, offer, offers, selected, talk, talkOver]
   );
 
   // Mic controller lives for the panel's lifetime; it reaches the latest sendSpoken through this ref.
@@ -448,7 +531,7 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
     };
   }, [engine, recordClip]);
 
-  const micDisabled = !!micIssue || phase === 'scoring' || !!mic.processing || (!followTurn && offers.length === 0 && !needsUnderstand);
+  const micDisabled = !!micIssue || phase === 'scoring' || !!mic.processing || talkOver || (!followTurn && offers.length === 0 && !needsUnderstand && !talk);
   const toggleMic = useCallback(() => {
     unlockDialogAudio();
     if (micIssue) return;
@@ -604,7 +687,7 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
   const showTags = offer && (hint === 'full' || hint === 'keyword');
 
   const titleKey =
-    phase === 'echo' ? 'echoTitle' : phase === 'board' ? 'boardTitle' : followTurn ? 'followUpHint' : freeTalk || needsUnderstand ? 'freePrompt' : 'chooseTitle';
+    phase === 'echo' ? 'echoTitle' : phase === 'board' ? 'boardTitle' : followTurn ? 'followUpHint' : freeTalk || needsUnderstand ? 'freePrompt' : talk ? 'talkPrompt' : 'chooseTitle';
   return (
     <div className="lcw-dlg" data-npc={npc.id} style={style} role="dialog" aria-modal="true" aria-label={`${learnLang() === 'en' ? npc.nameEn : npc.nameKo} ${S.chooseTitle}`}>
       <style>{DIALOG_CSS}</style>
@@ -820,7 +903,7 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
             </div>
           ) : (
             <div className="lcw-dlg__offers">
-              {freeTalk ? <div className="lcw-dlg__name lcw-dlg__ideas">{S.ideas}</div> : null}
+              {freeTalk || (talk && offers.length > 0) ? <div className="lcw-dlg__name lcw-dlg__ideas">{S.ideas}</div> : null}
               {offers.map((o) => (
                 <button
                   key={o.stars}
@@ -853,10 +936,39 @@ export function DialogPanel(props: DialogPanelProps): React.ReactElement {
                   ) : <span />}
                 </button>
               ))}
+              {talkIdeas.length > 0 ? (
+                <div className="lcw-dlg__talkideas" data-testid="talk-ideas">
+                  <div className="lcw-dlg__name lcw-dlg__ideas">{S.talkIdeas}</div>
+                  {talkIdeas.map((o) => (
+                    <button
+                      key={`idea-${o.stars}`}
+                      type="button"
+                      className="lcw-offer"
+                      data-s={o.stars}
+                      data-idea="true"
+                      aria-pressed={false}
+                      onClick={() => {
+                        unlockDialogAudio();
+                        playSfx('ui.click');
+                        void speakEnglish(o.text, level, modelVoice);
+                      }}
+                    >
+                      <span className="lcw-offer__stars" aria-label={S.starsAria.replace('{n}', String(o.stars))}>{starsText(o.stars)}</span>
+                      <OfferText offer={o} hint={hint} />
+                      <span className="lcw-listen" aria-hidden="true" style={{ display: 'grid', placeItems: 'center' }}>🔊</span>
+                    </button>
+                  ))}
+                </div>
+              ) : null}
             </div>
           )}
 
-          {phase === 'choose' || phase === 'listening' || phase === 'echo' ? (
+          {talkOver && (phase === 'choose' || phase === 'listening') ? (
+            <div className="lcw-dlg__bar">
+              <button type="button" className="lcw-cta lcw-cta--go" onClick={closeWindow}>{S.talkDone}</button>
+            </div>
+          ) : null}
+          {!talkOver && (phase === 'choose' || phase === 'listening' || phase === 'echo') ? (
             <div className="lcw-dlg__bar">
               <button
                 type="button"

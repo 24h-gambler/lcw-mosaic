@@ -46,6 +46,7 @@ import { applyErrandStep, getErrand } from './errand.js';
 import { plotStoreFor, worldTag } from './plot.js';
 import { creditSoloEarn, mountShopRoutes, ownedCounts } from './shop.js';
 import { mountExploreRoutes } from './explore.js';
+import { mountTalkRoutes, type TalkDeps } from './talk.js';
 import { OPS_PER_REQUEST_MAX, mineTierOf } from '@lcw/sim-core';
 
 export interface EdgeRuntimeDeps {
@@ -59,6 +60,8 @@ export interface EdgeRuntimeDeps {
   priceIndex?: (worldId: string) => number;
   /** Voice clips (voice.ts offerVoiceUpload): an upload token for a speech turn with voice_store on, else null. */
   offerVoiceUpload?: (p: { playerId: string; utteranceId: string; source: string; nowMs: number }) => Promise<VoiceUploadOffer | null>;
+  /** R3227 free talk: one model call of an NPC answer through the quota ladder (platform.runAiCapped); absent = bank answers. */
+  runTalkAi?: TalkDeps['runTalkAi'];
 }
 
 const ConsentUpdateBodySchema = z
@@ -263,6 +266,9 @@ export function createEdgeApp(deps: EdgeRuntimeDeps): Hono {
 
     return c.json(res);
   });
+
+  // R3227: an NPC answers free talk (talk.ts); who is talking comes from the token (platform.ts forwards it)
+  mountTalkRoutes(app, { db: deps.db, worlds: deps.worlds, nowMs: deps.nowMs, runTalkAi: deps.runTalkAi, offerVoiceUpload: deps.offerVoiceUpload });
 
   app.post('/v1/converse/score', async (c) => {
     const raw = await c.req.json().catch(() => undefined);

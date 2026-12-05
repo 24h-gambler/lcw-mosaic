@@ -17,3 +17,4 @@ export * from './echo-chunks.js';
 export * from './common-words-en.js';
 export * from './shop-catalog.js';
 export * from './kid-english.js';
+export * from './npc-talk.js';

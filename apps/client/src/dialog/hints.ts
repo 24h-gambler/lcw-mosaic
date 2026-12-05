@@ -4,6 +4,7 @@ import {
   CONNECTORS,
   FUNCTION_WORDS,
   FURNITURE_SHOP_GOODS,
+  SHOP_CATALOG,
   TRADE_SHOP_GOODS,
   lookupPhraseBank,
   type CafeModifier,
@@ -90,9 +91,26 @@ export interface SentenceItem {
   emoji: string;
 }
 
+/**
+ * A thing of the town shop catalog the sentence names (R3227: "Can I have an axe, please?" shows the axe). The longest
+ * label wins ("water bottle" is not the cafe's "water"); null when none is named as a whole word.
+ */
+function catalogItemIn(lower: string): (typeof SHOP_CATALOG)[number] | null {
+  let best: (typeof SHOP_CATALOG)[number] | null = null;
+  for (const g of SHOP_CATALOG) {
+    if (best && g.label.length <= best.label.length) continue;
+    if (new RegExp(`\\b${g.label}\\b`).test(lower)) best = g;
+  }
+  return best;
+}
+
 export function itemFor(text: string): SentenceItem | null {
   const lower = text.toLowerCase();
-  const drink = [...CAFE_MENU].sort((a, b) => b.label.length - a.label.length).find((d) => lower.includes(d.label));
+  const shop = catalogItemIn(lower);
+  const drink0 = [...CAFE_MENU].sort((a, b) => b.label.length - a.label.length).find((d) => lower.includes(d.label));
+  // a catalog thing whose name contains a drink's ("water bottle") is the thing, not the drink
+  if (shop && (!drink0 || shop.label.length > drink0.label.length)) return { itemKey: shop.key, nameKo: shop.nameKo, emoji: shop.emoji };
+  const drink = drink0;
   if (drink) {
     const mod = (Object.keys(CAFE_MODIFIER_INFO) as CafeModifier[]).find((m) => new RegExp(`\\b${m}\\b`).test(lower));
     return { itemKey: drink.key, ...(mod ? { modifier: mod } : {}), nameKo: mod ? `${CAFE_MODIFIER_INFO[mod].nameKo} ${drink.nameKo}` : drink.nameKo, emoji: drink.emoji };
@@ -118,6 +136,8 @@ export function picturesFor(text: string): string[] {
   if (good) out.push(good.emoji);
   const furniture = [...FURNITURE_SHOP_GOODS].sort((a, b) => b.label.length - a.label.length).find((g) => lower.includes(g.label));
   if (furniture) out.push(furniture.emoji);
+  const shop = catalogItemIn(lower);
+  if (shop && !out.includes(shop.emoji)) out.push(shop.emoji);
   if (/\bbecause\b|\bso that\b/.test(lower)) out.push('💬');
   return out.length > 0 ? out : ['💬'];
 }

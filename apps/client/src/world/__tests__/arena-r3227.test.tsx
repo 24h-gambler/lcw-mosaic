@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { RoomCore, TUNING, type ArenaView, type VoiceSkill } from '@lcw/sim-core';
+import { PVP_DEFAULT_MODE, RoomCore, TUNING, type ArenaView, type VoiceSkill } from '@lcw/sim-core';
 import { recognizeVoiceSkill } from '@lcw/converse';
 import { COLOR_TOKENS } from '@lcw/ui';
 import { RoomClient, parseArenaView, type RoomSink } from '../room-client.js';
@@ -82,25 +82,26 @@ describe('room client arena frames (R3227 docs/19 §10)', () => {
     const j = core.join({ id: 'me', key: 'kid-1', name: 'Juno', role: 'player' }, 0);
     core.join({ id: 'you', key: 'kid-2', name: 'Mint', role: 'player' }, 0);
     ws.frame(j.ok ? j.hello : '');
-    expect(log).toContainEqual({ mode: 'on' });
-    expect(log).toContainEqual({ arena: expect.objectContaining({ ph: 'idle', rule: 'team' }) });
+    expect(PVP_DEFAULT_MODE).toBe('arena_only');
+    expect(log).toContainEqual({ mode: PVP_DEFAULT_MODE });
+    expect(log).toContainEqual({ arena: expect.objectContaining({ ph: 'idle', rule: 'talk' }) });
     // what the lobby sends is what the room reads
     expect(c.arena({ a: 'lobby' })).toBe(true);
     expect(c.arena({ a: 'rule', r: 'flag' })).toBe(true);
     expect(c.arena({ a: 'ready', on: true })).toBe(true);
-    expect(c.setPvpMode('arena_only')).toBe(true);
+    expect(c.setPvpMode('on')).toBe(true);
     expect(c.skill('you', 'Burn the slime '.repeat(30))).toBe(true);
     const sent = ws.sent.filter((s) => s !== 'ping').map((s) => JSON.parse(s));
     expect(sent.slice(-5)).toEqual([
       { t: 'ar', a: 'lobby' },
       { t: 'ar', a: 'rule', r: 'flag' },
       { t: 'ar', a: 'ready', on: true },
-      { t: 'pvp', mode: 'arena_only' },
+      { t: 'pvp', mode: 'on' },
       { t: 'vs', to: 'you', x: 'Burn the slime '.repeat(30).slice(0, 160) }
     ]);
     for (const m of sent.slice(-5)) core.receive('me', JSON.stringify(m), 10);
     expect(core.arena!.rule).toBe('flag');
-    expect(core.pvpMode).toBe('arena_only');
+    expect(core.pvpMode).toBe('on');
     // the room's frames come back through the sink
     for (const f of core.takeOutbox()) ws.frame(f);
     ws.frame({ t: 'pvp', on: false, mode: 'arena_only' });
